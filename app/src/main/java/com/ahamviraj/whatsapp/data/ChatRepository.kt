@@ -1,0 +1,103 @@
+package com.ahamviraj.whatsapp.data
+
+import android.content.Context
+import android.database.ContentObserver
+import android.database.Cursor
+import android.net.Uri
+import com.ahamviraj.whatsapp.core.WaviContract
+import com.ahamviraj.whatsapp.core.db.ChatEntity
+import com.ahamviraj.whatsapp.core.db.MessageEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+
+/**
+ * UI-process view of the engine's read-only cache.
+ *
+ * Queries go through [WaviContract]'s ContentProvider and stay fresh via
+ * [ContentObserver] notifications emitted by the engine after each write.
+ */
+class ChatRepository(context: Context) {
+
+    private val resolver = context.applicationContext.contentResolver
+
+    fun observeChats(): Flow<List<ChatEntity>> =
+        observe(WaviContract.chatsUri()) { queryChats() }
+
+    fun observeMessages(
+        chatId: String,
+        limit: Int = WaviContract.DEFAULT_MESSAGE_LIMIT
+    ): Flow<List<MessageEntity>> {
+        val queryUri = WaviContract.messagesUri(chatId).buildUpon()
+            .appendQueryParameter(WaviContract.QUERY_LIMIT, limit.toString())
+            .build()
+        return observe(WaviContract.messagesUri(chatId)) { queryMessages(queryUri) }
+    }
+
+    private fun <T> observe(uri: Uri, loader: () -> List<T>): Flow<List<T>> = callbackFlow {
+        fun emit() {
+            try {
+                trySend(loader())
+            } catch (t: Throwable) {
+                close(t)
+            }
+        }
+
+        val observer = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                emit()
+            }
+        }
+        resolver.registerContentObserver(uri, true, observer)
+        emit()
+        awaitClose { resolver.unregisterContentObserver(observer) }
+    }.flowOn(Dispatchers.IO)
+
+    private fun queryChats(): List<ChatEntity> {
+        val cursor = resolver.query(WaviContract.chatsUri(), null, null, null, null)
+            ?: return emptyList()
+        return cursor.use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.toChat())
+            }
+        }
+    }
+
+    private fun queryMessages(uri: Uri): List<MessageEntity> {
+        val cursor = resolver.query(uri, null, null, null, null) ?: return emptyList()
+        return cursor.use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.toMessage())
+            }
+        }
+    }
+
+    private fun Cursor.toChat(): ChatEntity = ChatEntity(
+        id = getString(getColumnIndexOrThrow("id")),
+        name = getString(getColumnIndexOrThrow("name")),
+        isGroup = getInt(getColumnIndexOrThrow("isGroup")) != 0,
+        unreadCount = getInt(getColumnIndexOrThrow("unreadCount")),
+        timestamp = getLong(getColumnIndexOrThrow("timestamp")),
+        archived = getInt(getColumnIndexOrThrow("archived")) != 0,
+        pinned = getInt(getColumnIndexOrThrow("pinned")) != 0,
+        lastMessageText = getString(getColumnIndexOrThrow("lastMessageText")),
+        lastMessageTimestamp = getLong(getColumnIndexOrThrow("lastMessageTimestamp")),
+        lastMessageFromMe = getInt(getColumnIndexOrThrow("lastMessageFromMe")) != 0,
+        updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
+    )
+
+    private fun Cursor.toMessage(): MessageEntity = MessageEntity(
+        id = getString(getColumnIndexOrThrow("id")),
+        chatId = getString(getColumnIndexOrThrow("chatId")),
+        fromMe = getInt(getColumnIndexOrThrow("fromMe")) != 0,
+        timestamp = getLong(getColumnIndexOrThrow("timestamp")),
+        type = getString(getColumnIndexOrThrow("type")),
+        body = getString(getColumnIndexOrThrow("body")),
+        senderId = getString(getColumnIndexOrThrow("senderId")),
+        isForwarded = getInt(getColumnIndexOrThrow("isForwarded")) != 0,
+        ack = getInt(getColumnIndexOrThrow("ack")),
+        updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
+    )
+}

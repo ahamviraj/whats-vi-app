@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <provider
+            android:name=".WaviContentProvider"
+            android:authorities="com.ahamviraj.whatsapp.provider"
+            android:exported="false"
+            android:process=":engine" />
+
+        <service
+            android:name=".EngineService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":engine">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the user's linked WhatsApp Web session connected and syncs messages while the app is in the background." />
+        </service>
+    </application>
+
+</manifest>

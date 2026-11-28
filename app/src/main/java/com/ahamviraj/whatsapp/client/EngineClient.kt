@@ -1,0 +1,188 @@
+package com.ahamviraj.whatsapp.client
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.RemoteException
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.ahamviraj.whatsapp.core.ipc.EngineIpc
+import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.engine.EngineService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/**
+ * UI-process handle to the `:engine` service.
+ *
+ * The UI only ever needs commands in and a tiny state/QR stream out, so a
+ * [Messenger] pair is enough and avoids AIDL code generation.
+ */
+class EngineClient(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val _state = MutableStateFlow(EngineUiState())
+    val state: StateFlow<EngineUiState> = _state.asStateFlow()
+
+    private var serviceMessenger: Messenger? = null
+    private var bound = false
+    private var wantBound = false
+
+    private val incomingHandler = object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            when (msg.what) {
+                EngineIpc.MSG_STATE -> {
+                    val newState = msg.data.getString(EngineIpc.KEY_STATE) ?: return
+                    _state.update { it.copy(state = newState) }
+                }
+                EngineIpc.MSG_QR -> {
+                    val qr = msg.data.getString(EngineIpc.KEY_QR)
+                    _state.update { it.copy(qr = qr) }
+                }
+                EngineIpc.MSG_STATS -> {
+                    val data = msg.data
+                    _state.update {
+                        it.copy(
+                            storeReady = data.getBoolean(
+                                EngineIpc.KEY_STORE_READY,
+                                it.storeReady
+                            ),
+                            chatCount = data.getInt(EngineIpc.KEY_CHAT_COUNT, it.chatCount),
+                            messageCount = data.getInt(
+                                EngineIpc.KEY_MESSAGE_COUNT,
+                                it.messageCount
+                            )
+                        )
+                    }
+                }
+                else -> super.handleMessage(msg)
+            }
+        }
+    }
+
+    private val replyMessenger = Messenger(incomingHandler)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            if (service == null) return
+            if (!wantBound) {
+                try {
+                    appContext.unbindService(this)
+                } catch (_: IllegalArgumentException) {
+                }
+                return
+            }
+            serviceMessenger = Messenger(service)
+            bound = true
+            Log.i(TAG, "Connected to engine")
+            subscribe()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            Log.w(TAG, "Engine service disconnected")
+            serviceMessenger = null
+            bound = false
+            _state.update { EngineUiState() }
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            Log.w(TAG, "Engine binding died")
+            serviceMessenger = null
+            bound = false
+            _state.update { EngineUiState() }
+        }
+    }
+
+    fun bind() {
+        wantBound = true
+        if (bound) return
+        val intent = Intent(appContext, EngineService::class.java)
+        bound = appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        Log.i(TAG, "bind requested (bound=$bound)")
+    }
+
+    fun unbind() {
+        wantBound = false
+        if (!bound) return
+        unsubscribe()
+        try {
+            appContext.unbindService(connection)
+        } catch (_: IllegalArgumentException) {
+        }
+        bound = false
+        serviceMessenger = null
+    }
+
+    fun start() {
+        ContextCompat.startForegroundService(
+            appContext,
+            Intent(appContext, EngineService::class.java)
+        )
+        sendCommand(EngineIpc.MSG_START)
+    }
+
+    fun stop() {
+        sendCommand(EngineIpc.MSG_STOP)
+        appContext.stopService(Intent(appContext, EngineService::class.java))
+    }
+
+    fun syncNow() {
+        sendCommand(EngineIpc.MSG_SYNC_NOW)
+    }
+
+    fun syncChat(chatId: String) {
+        val messenger = serviceMessenger ?: return
+        val msg = Message.obtain(null, EngineIpc.MSG_SYNC_CHAT)
+        msg.data = Bundle().apply { putString(EngineIpc.KEY_CHAT_ID, chatId) }
+        try {
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Chat sync failed", e)
+        }
+    }
+
+    private fun subscribe() {
+        val messenger = serviceMessenger ?: return
+        val msg = Message.obtain(null, EngineIpc.MSG_SUBSCRIBE)
+        msg.replyTo = replyMessenger
+        try {
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Subscribe failed", e)
+        }
+    }
+
+    private fun unsubscribe() {
+        val messenger = serviceMessenger ?: return
+        val msg = Message.obtain(null, EngineIpc.MSG_UNSUBSCRIBE)
+        msg.replyTo = replyMessenger
+        try {
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Unsubscribe failed", e)
+        }
+    }
+
+    private fun sendCommand(what: Int) {
+        val messenger = serviceMessenger ?: return
+        val msg = Message.obtain(null, what)
+        try {
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Command $what failed", e)
+        }
+    }
+
+    private companion object {
+        const val TAG = "EngineClient"
+    }
+}

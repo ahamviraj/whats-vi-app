@@ -1,0 +1,40 @@
+package com.ahamviraj.whatsapp.core.ipc
+
+/**
+ * Message contract between the `:app` UI process and the `:engine` service.
+ *
+ * Both sides share this module, so the wire format stays in one place.
+ */
+object EngineIpc {
+    const val MSG_START = 1
+    const val MSG_STOP = 2
+    const val MSG_SUBSCRIBE = 3
+    const val MSG_UNSUBSCRIBE = 4
+    const val MSG_SYNC_NOW = 5
+    const val MSG_SYNC_CHAT = 6
+
+    const val MSG_STATE = 10
+    const val MSG_QR = 11
+    const val MSG_STATS = 12
+
+    const val KEY_STATE = "state"
+    const val KEY_QR = "qr"
+    const val KEY_CHAT_ID = "chatId"
+    const val KEY_STORE_READY = "storeReady"
+    const val KEY_CHAT_COUNT = "chatCount"
+    const val KEY_MESSAGE_COUNT = "messageCount"
+}
+
+/**
+ * Snapshot of what the engine is doing, as observed by the UI.
+ *
+ * [qr] is the raw `data-ref` string from WhatsApp Web. It is sensitive (it links a
+ * device) and must never be logged; only its length is safe to log.
+ */
+data class EngineUiState(
+    val state: String = "stopped",
+    val qr: String? = null,
+    val storeReady: Boolean = false,
+    val chatCount: Int = 0,
+    val messageCount: Int = 0
+)
