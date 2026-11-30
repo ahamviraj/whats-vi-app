@@ -1,17 +1,22 @@
 package com.ahamviraj.whatsapp
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.ahamviraj.whatsapp.client.EngineClient
+import com.ahamviraj.whatsapp.core.WaviConstants
 import com.ahamviraj.whatsapp.data.ChatRepository
 import com.ahamviraj.whatsapp.ui.WhatsViApp
 import com.ahamviraj.whatsapp.ui.theme.WhatsViTheme
@@ -21,15 +26,25 @@ class MainActivity : ComponentActivity() {
     private lateinit var engineClient: EngineClient
     private lateinit var chatRepository: ChatRepository
 
+    private val openChatId = mutableStateOf<String?>(null)
+    private val notificationsAllowed = mutableStateOf(false)
+    private var activeChatId: String? = null
+
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Result is not acted on yet; the engine notification is low priority. */ }
+    ) {
+        notificationsAllowed.value =
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         engineClient = EngineClient(applicationContext)
         chatRepository = ChatRepository(applicationContext)
         requestNotificationPermissionIfNeeded()
+        if (savedInstanceState == null) {
+            openChatId.value = intent?.getStringExtra(WaviConstants.EXTRA_OPEN_CHAT_ID)
+        }
         setContent {
             val engineState by engineClient.state.collectAsState()
             WhatsViTheme {
@@ -37,6 +52,11 @@ class MainActivity : ComponentActivity() {
                     engineState = engineState,
                     chatRepository = chatRepository,
                     sendResults = engineClient.sendResults,
+                    notificationsAllowed = notificationsAllowed.value,
+                    openChatId = openChatId.value,
+                    onOpenChatConsumed = { openChatId.value = null },
+                    onActiveChatChanged = ::onActiveChatChanged,
+                    onOpenNotificationSettings = ::openNotificationSettings,
                     onStartEngine = ::startEngine,
                     onStopEngine = ::stopEngine,
                     onSyncNow = ::syncNow,
@@ -46,21 +66,40 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (savedInstanceState == null &&
-            intent?.getBooleanExtra(EXTRA_AUTOSTART, false) == true
-        ) {
-            startEngine()
+        if (savedInstanceState == null) {
+            when {
+                openChatId.value != null -> engineClient.start()
+                intent?.getBooleanExtra(EXTRA_AUTOSTART, false) == true -> startEngine()
+            }
         }
     }
 
     override fun onStart() {
         super.onStart()
         engineClient.bind()
+        engineClient.setAppVisible(true)
+        engineClient.setActiveChat(activeChatId)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        notificationsAllowed.value =
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
     }
 
     override fun onStop() {
+        engineClient.setActiveChat(null)
+        engineClient.setAppVisible(false)
         engineClient.unbind()
         super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(WaviConstants.EXTRA_OPEN_CHAT_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { openChatId.value = it }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -72,6 +111,17 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun onActiveChatChanged(chatId: String?) {
+        activeChatId = chatId
+        engineClient.setActiveChat(chatId)
+    }
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        startActivity(intent)
     }
 
     private fun startEngine() {

@@ -84,11 +84,11 @@ internal object StoreScript {
             } catch (e) { return null; }
           }
 
-          function postMessage(msg) {
+          function postMessage(msg, event) {
             var chatId = str(msg && msg.id && msg.id.remote);
             var m = serializeMessage(msg, chatId);
             if (m && m.id && m.chatId) {
-              post({ type: 'message', data: m });
+              post({ type: 'message', event: event || 'add', data: m });
               return true;
             }
             return false;
@@ -240,10 +240,10 @@ internal object StoreScript {
             try {
               if (cols.Msg && cols.Msg.on) {
                 cols.Msg.on('add', function (msg) {
-                  if (postMessage(msg)) { scheduleChats(); }
+                  if (postMessage(msg, 'add')) { scheduleChats(); }
                 });
                 cols.Msg.on('change', function (msg) {
-                  postMessage(msg);
+                  postMessage(msg, 'change');
                 });
               }
             } catch (e) {}

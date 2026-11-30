@@ -16,5 +16,11 @@ object WaviConstants {
     const val ENGINE_NOTIFICATION_CHANNEL = "engine_status"
     const val ENGINE_NOTIFICATION_ID = 1001
 
+    const val MESSAGES_NOTIFICATION_CHANNEL = "messages"
+    const val MESSAGES_NOTIFICATION_GROUP = "messages"
+    const val MESSAGES_NOTIFICATION_ID_BASE = 2000
+
+    const val EXTRA_OPEN_CHAT_ID = "com.ahamviraj.whatsapp.extra.OPEN_CHAT_ID"
+
     const val BRIDGE_NAME = "WaviBridge"
 }

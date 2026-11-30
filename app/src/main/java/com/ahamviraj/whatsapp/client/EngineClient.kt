@@ -43,6 +43,8 @@ class EngineClient(context: Context) {
     private var serviceMessenger: Messenger? = null
     private var bound = false
     private var wantBound = false
+    private var appVisible = false
+    private var activeChatId: String? = null
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -67,6 +69,28 @@ class EngineClient(context: Context) {
                             messageCount = data.getInt(
                                 EngineIpc.KEY_MESSAGE_COUNT,
                                 it.messageCount
+                            ),
+                            appVisible = data.getBoolean(
+                                EngineIpc.KEY_APP_VISIBLE,
+                                it.appVisible
+                            ),
+                            activeChatId = data.getString(EngineIpc.KEY_ACTIVE_CHAT_ID)
+                                ?.takeIf { id -> id.isNotBlank() },
+                            lastEvent = data.getString(
+                                EngineIpc.KEY_LAST_EVENT,
+                                it.lastEvent
+                            ).orEmpty(),
+                            lastEventAt = data.getLong(
+                                EngineIpc.KEY_LAST_EVENT_AT,
+                                it.lastEventAt
+                            ),
+                            lastError = data.getString(
+                                EngineIpc.KEY_LAST_ERROR,
+                                it.lastError
+                            ).orEmpty(),
+                            enginePid = data.getInt(
+                                EngineIpc.KEY_ENGINE_PID,
+                                it.enginePid
                             )
                         )
                     }
@@ -103,6 +127,7 @@ class EngineClient(context: Context) {
             bound = true
             Log.i(TAG, "Connected to engine")
             subscribe()
+            sendUiState()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -153,6 +178,17 @@ class EngineClient(context: Context) {
         appContext.stopService(Intent(appContext, EngineService::class.java))
     }
 
+    fun setAppVisible(visible: Boolean) {
+        appVisible = visible
+        if (!visible) activeChatId = null
+        sendUiState()
+    }
+
+    fun setActiveChat(chatId: String?) {
+        activeChatId = chatId?.takeIf { it.isNotBlank() }
+        if (appVisible) sendUiState()
+    }
+
     fun syncNow() {
         sendCommand(EngineIpc.MSG_SYNC_NOW)
     }
@@ -181,6 +217,20 @@ class EngineClient(context: Context) {
         } catch (e: RemoteException) {
             Log.w(TAG, "Send failed", e)
             false
+        }
+    }
+
+    private fun sendUiState() {
+        val messenger = serviceMessenger ?: return
+        val msg = Message.obtain(null, EngineIpc.MSG_SET_UI_STATE)
+        msg.data = Bundle().apply {
+            putBoolean(EngineIpc.KEY_APP_VISIBLE, appVisible)
+            putString(EngineIpc.KEY_ACTIVE_CHAT_ID, activeChatId)
+        }
+        try {
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "UI state update failed", e)
         }
     }
 

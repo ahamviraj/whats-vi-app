@@ -3,6 +3,7 @@ package com.ahamviraj.whatsapp.engine
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -59,6 +60,26 @@ class EngineService : Service() {
     @Volatile
     private var lastMessageCount = 0
 
+    @Volatile
+    private var appVisible = false
+
+    @Volatile
+    private var activeChatId: String? = null
+
+    @Volatile
+    private var notificationsEnabledAt = 0L
+
+    @Volatile
+    private var lastEvent = ""
+
+    @Volatile
+    private var lastEventAt = 0L
+
+    @Volatile
+    private var lastError = ""
+
+    private val notifiedMessageIds = LinkedHashSet<String>()
+
     private val clients = CopyOnWriteArrayList<Messenger>()
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
@@ -89,6 +110,17 @@ class EngineService : Service() {
                         !engine.sendText(chatId, text) ->
                             broadcastSendResult(chatId, false, "engine unavailable", "")
                     }
+                }
+                EngineIpc.MSG_SET_UI_STATE -> {
+                    appVisible = msg.data.getBoolean(EngineIpc.KEY_APP_VISIBLE, appVisible)
+                    activeChatId = if (appVisible) {
+                        msg.data.getString(EngineIpc.KEY_ACTIVE_CHAT_ID)
+                            ?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    activeChatId?.let(::cancelMessageNotification)
+                    broadcastStats()
                 }
                 EngineIpc.MSG_SUBSCRIBE -> {
                     msg.replyTo?.let { client ->
@@ -143,16 +175,21 @@ class EngineService : Service() {
 
     private fun onEngineState(state: String) {
         lastState = state
+        lastEvent = "state:$state"
+        lastEventAt = System.currentTimeMillis()
+        if (state.startsWith("error") || state.startsWith("failed")) {
+            lastError = state.take(MAX_ERROR_LENGTH)
+        }
         Log.i(TAG, "state=$state")
         if (state == "loading" || state == "page-started" || state == "renderer-gone") {
             storeReady = false
-            broadcastStats()
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java)
                 .notify(WaviConstants.ENGINE_NOTIFICATION_ID, buildNotification(state))
         }
         broadcastState()
+        broadcastStats()
     }
 
     private fun onEngineQr(qr: String?) {
@@ -165,9 +202,14 @@ class EngineService : Service() {
         serviceScope.launch {
             try {
                 val obj = JSONObject(json)
-                when (obj.optString("type")) {
+                val type = obj.optString("type")
+                lastEvent = type
+                lastEventAt = System.currentTimeMillis()
+                when (type) {
                     "store-ready" -> {
                         storeReady = true
+                        notificationsEnabledAt = System.currentTimeMillis() / 1000
+                        lastError = ""
                         Log.i(TAG, "Store ready")
                         publishStats()
                     }
@@ -181,10 +223,14 @@ class EngineService : Service() {
                         publishStats()
                     }
                     "message" -> {
+                        val event = obj.optString("event", "add")
                         val message = obj.optJSONObject("data")?.toMessageEntity()
                         if (message != null) {
                             db.messageDao().upsert(message)
                             WaviContentProvider.notifyMessages(applicationContext, message.chatId)
+                            if (event == "add") {
+                                notifyMessageIfNeeded(message)
+                            }
                             publishStats()
                         }
                     }
@@ -210,10 +256,16 @@ class EngineService : Service() {
                         )
                         broadcastSendResult(chatId, ok, error, messageId)
                     }
-                    "error" -> Log.w(TAG, "Store error: ${obj.optString("error")}")
+                    "error" -> {
+                        lastError = obj.optString("error").take(MAX_ERROR_LENGTH)
+                        Log.w(TAG, "Store error: $lastError")
+                        publishStats()
+                    }
                 }
             } catch (t: Throwable) {
+                lastError = (t.message ?: t.javaClass.simpleName).take(MAX_ERROR_LENGTH)
                 Log.w(TAG, "Failed to handle store event", t)
+                publishStats()
             }
         }
     }
@@ -238,6 +290,12 @@ class EngineService : Service() {
             putBoolean(EngineIpc.KEY_STORE_READY, storeReady)
             putInt(EngineIpc.KEY_CHAT_COUNT, lastChatCount)
             putInt(EngineIpc.KEY_MESSAGE_COUNT, lastMessageCount)
+            putBoolean(EngineIpc.KEY_APP_VISIBLE, appVisible)
+            putString(EngineIpc.KEY_ACTIVE_CHAT_ID, activeChatId.orEmpty())
+            putString(EngineIpc.KEY_LAST_EVENT, lastEvent)
+            putLong(EngineIpc.KEY_LAST_EVENT_AT, lastEventAt)
+            putString(EngineIpc.KEY_LAST_ERROR, lastError)
+            putInt(EngineIpc.KEY_ENGINE_PID, android.os.Process.myPid())
         }
         try {
             client.send(msg)
@@ -264,6 +322,110 @@ class EngineService : Service() {
             }
         }
     }
+
+    private suspend fun notifyMessageIfNeeded(message: MessageEntity) {
+        if (message.fromMe) return
+        if (!storeReady || appVisible) return
+        if (!activeChatId.isNullOrBlank() && activeChatId == message.chatId) return
+        if (message.chatId == "status@broadcast" || message.chatId.endsWith("@broadcast")) return
+        if (notificationsEnabledAt <= 0L) return
+        if (message.timestamp > 0 && message.timestamp < notificationsEnabledAt) return
+        if (!isNotifiableType(message.type)) return
+        if (!rememberNotified(message.id)) return
+
+        val chat = runCatching { db.chatDao().get(message.chatId) }.getOrNull()
+        val title = chat?.name?.takeIf { it.isNotBlank() } ?: "WhatsApp"
+        val body = notificationBody(message)
+        val whenMillis = (message.timestamp.takeIf { it > 0 }
+            ?: (System.currentTimeMillis() / 1000)) * 1000
+
+        val notification = NotificationCompat.Builder(
+            this,
+            WaviConstants.MESSAGES_NOTIFICATION_CHANNEL
+        )
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setWhen(whenMillis)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setGroup(WaviConstants.MESSAGES_NOTIFICATION_GROUP)
+            .setContentIntent(messagePendingIntent(message.chatId))
+            .build()
+
+        getSystemService(NotificationManager::class.java)
+            .notify(notificationId(message.chatId), notification)
+    }
+
+    private fun rememberNotified(messageId: String): Boolean {
+        synchronized(notifiedMessageIds) {
+            if (!notifiedMessageIds.add(messageId)) return false
+            if (notifiedMessageIds.size > MAX_NOTIFIED_IDS) {
+                val iterator = notifiedMessageIds.iterator()
+                if (iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun isNotifiableType(type: String): Boolean = when (type) {
+        "e2e_notification", "notification", "gp2", "call_log", "revoked", "protocol" -> false
+        else -> true
+    }
+
+    private fun notificationPreview(type: String): String = when (type) {
+        "image" -> "Photo"
+        "video" -> "Video"
+        "ptt" -> "Voice message"
+        "audio" -> "Audio"
+        "document" -> "Document"
+        "sticker" -> "Sticker"
+        "location" -> "Location"
+        "vcard" -> "Contact"
+        else -> "New message"
+    }
+
+    private fun notificationBody(message: MessageEntity): String {
+        val preview = notificationPreview(message.type)
+        val body = message.body.trim()
+        if (body.isBlank()) return preview
+        if (body.length > MAX_NOTIFICATION_BODY_LENGTH) return preview
+        if (message.type != "chat" && message.type != "text" && body.length > 80) {
+            return preview
+        }
+        return body
+    }
+
+    private fun messagePendingIntent(chatId: String): PendingIntent {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent().setClassName(packageName, "com.ahamviraj.whatsapp.MainActivity")
+        launch.putExtra(WaviConstants.EXTRA_OPEN_CHAT_ID, chatId)
+        launch.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        return PendingIntent.getActivity(
+            this,
+            notificationId(chatId),
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun cancelMessageNotification(chatId: String) {
+        getSystemService(NotificationManager::class.java).cancel(notificationId(chatId))
+    }
+
+    private fun notificationId(chatId: String): Int =
+        WaviConstants.MESSAGES_NOTIFICATION_ID_BASE +
+            (chatId.hashCode() and 0x7fffffff) % 10_000
 
     private fun parseChats(array: JSONArray?): List<ChatEntity> {
         if (array == null) return emptyList()
@@ -355,9 +517,15 @@ class EngineService : Service() {
         engine.stop()
         lastQr = null
         lastState = "stopped"
+        lastEvent = "stopped"
+        lastEventAt = System.currentTimeMillis()
         storeReady = false
+        appVisible = false
+        activeChatId = null
+        notificationsEnabledAt = 0L
         lastChatCount = 0
         lastMessageCount = 0
+        synchronized(notifiedMessageIds) { notifiedMessageIds.clear() }
         broadcastState()
         broadcastQr()
         broadcastStats()
@@ -395,6 +563,22 @@ class EngineService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Background sync engine"
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            createMessageChannel()
+        }
+    }
+
+    private fun createMessageChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                WaviConstants.MESSAGES_NOTIFICATION_CHANNEL,
+                "Messages",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "New WhatsApp messages"
+                enableVibration(true)
+                setShowBadge(true)
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
@@ -438,5 +622,9 @@ class EngineService : Service() {
          * become a user-facing setting in a later milestone.
          */
         const val HOLD_WAKE_LOCK = true
+
+        const val MAX_ERROR_LENGTH = 200
+        const val MAX_NOTIFIED_IDS = 256
+        const val MAX_NOTIFICATION_BODY_LENGTH = 240
     }
 }

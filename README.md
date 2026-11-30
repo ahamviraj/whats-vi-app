@@ -44,7 +44,8 @@ by an isolated engine process.
 | Cross-process cache reads | Done |
 | Text send | Done |
 | Delivery/read acks | Done |
-| Notifications | Planned |
+| Notifications | Done |
+| Diagnostics screen | Done |
 | Media download / upload | Planned |
 
 ## Architecture
@@ -111,6 +112,11 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
   logged.
 - Message `change` events update acknowledgements in Room, so delivered/read ticks stay in
   sync without re-opening a conversation.
+- New-message notifications are posted by `:engine` only while the app is not visible and
+  the message is not for the active chat. Status/broadcast messages are skipped, and
+  tapping a notification deep-links to that conversation.
+- The diagnostics screen exposes engine state, cache counts, process id, last event/error,
+  QR availability, and notification permission without leaving the app.
 - QR payloads are rendered natively with ZXing and are never logged. Only the payload
   length is written to logcat.
 - No analytics, telemetry, or remote logging is included.
@@ -123,7 +129,7 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
 - [x] **M3** - Store bridge + Room cache
 - [x] **M4** - Chat list + conversation over a cross-process read path
 - [x] **M4b** - Text send + delivery/read acknowledgement updates
-- [ ] **M5** - Notifications, diagnostics
+- [x] **M5** - Notifications, diagnostics
 - [ ] **M6** - Media, search, and richer message rendering
 
 ## Tech stack
@@ -185,7 +191,8 @@ Run lint and unit tests:
 3. On your phone, open **WhatsApp → Linked devices → Link a device**.
 4. Scan the QR code shown in the app.
 5. Once the engine reports `Store: ready`, the native chat list appears.
-6. Tap a chat to open the conversation. Messages are synced lazily per chat.
+6. Allow notifications when prompted so background messages can alert you.
+7. Tap a chat to open the conversation. Messages are synced lazily per chat.
 
 ## Project layout
 
@@ -230,17 +237,19 @@ Key files:
   best-effort and may need updates after a WhatsApp Web release.
 - Message rendering is text-first. Media is represented by type labels for now.
 - Background survival depends on Android's foreground-service and battery policies.
+- Notifications are best-effort: they require the system permission, are suppressed while
+  the app is visible, and depend on WhatsApp Web's Store emitting the message event.
 - A modern WebView is mandatory. Devices stuck on an old WebView cannot run current
   WhatsApp Web.
 
 ## Roadmap
 
 - [x] Text send with delivery status
-- [ ] Notifications for new messages
+- [x] Notifications for new messages
+- [x] Diagnostics and engine health screen
 - [ ] Media thumbnails and download support
 - [ ] Search across chats and messages
 - [ ] Better group message attribution
-- [ ] Diagnostics and engine health screen
 - [ ] Battery and wake-lock settings
 
 ## Contributing

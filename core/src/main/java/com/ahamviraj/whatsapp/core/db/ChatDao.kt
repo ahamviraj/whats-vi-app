@@ -13,6 +13,9 @@ interface ChatDao {
     @Query("SELECT * FROM chats ORDER BY pinned DESC, timestamp DESC")
     suspend fun getAll(): List<ChatEntity>
 
+    @Query("SELECT * FROM chats WHERE id = :id LIMIT 1")
+    suspend fun get(id: String): ChatEntity?
+
     @Query("SELECT COUNT(*) FROM chats")
     suspend fun count(): Int
 

@@ -13,6 +13,7 @@ object EngineIpc {
     const val MSG_SYNC_NOW = 5
     const val MSG_SYNC_CHAT = 6
     const val MSG_SEND_TEXT = 7
+    const val MSG_SET_UI_STATE = 8
 
     const val MSG_STATE = 10
     const val MSG_QR = 11
@@ -22,6 +23,7 @@ object EngineIpc {
     const val KEY_STATE = "state"
     const val KEY_QR = "qr"
     const val KEY_CHAT_ID = "chatId"
+    const val KEY_ACTIVE_CHAT_ID = "activeChatId"
     const val KEY_TEXT = "text"
     const val KEY_OK = "ok"
     const val KEY_ERROR = "error"
@@ -29,6 +31,11 @@ object EngineIpc {
     const val KEY_STORE_READY = "storeReady"
     const val KEY_CHAT_COUNT = "chatCount"
     const val KEY_MESSAGE_COUNT = "messageCount"
+    const val KEY_APP_VISIBLE = "appVisible"
+    const val KEY_LAST_EVENT = "lastEvent"
+    const val KEY_LAST_EVENT_AT = "lastEventAt"
+    const val KEY_LAST_ERROR = "lastError"
+    const val KEY_ENGINE_PID = "enginePid"
 }
 
 /**
@@ -52,5 +59,11 @@ data class EngineUiState(
     val qr: String? = null,
     val storeReady: Boolean = false,
     val chatCount: Int = 0,
-    val messageCount: Int = 0
+    val messageCount: Int = 0,
+    val appVisible: Boolean = false,
+    val activeChatId: String? = null,
+    val lastEvent: String = "",
+    val lastEventAt: Long = 0L,
+    val lastError: String = "",
+    val enginePid: Int = 0
 )

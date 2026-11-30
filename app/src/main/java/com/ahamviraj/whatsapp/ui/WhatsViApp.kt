@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
@@ -69,6 +71,11 @@ fun WhatsViApp(
     engineState: EngineUiState,
     chatRepository: ChatRepository,
     sendResults: SharedFlow<SendResult>,
+    notificationsAllowed: Boolean,
+    openChatId: String?,
+    onOpenChatConsumed: () -> Unit,
+    onActiveChatChanged: (String?) -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     onStartEngine: () -> Unit,
     onStopEngine: () -> Unit,
     onSyncNow: () -> Unit,
@@ -76,6 +83,7 @@ fun WhatsViApp(
     onSendText: (String, String) -> Boolean
 ) {
     var selectedChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
     val qrText = engineState.qr
@@ -87,7 +95,18 @@ fun WhatsViApp(
         }
     }
 
+    LaunchedEffect(openChatId) {
+        val id = openChatId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        selectedChatId = id
+        showDiagnostics = false
+        onOpenChatConsumed()
+    }
+    LaunchedEffect(selectedChatId) {
+        onActiveChatChanged(selectedChatId)
+    }
+
     val title = when {
+        showDiagnostics -> "Diagnostics"
         qrText != null -> "Link device"
         selectedChat != null -> selectedChat.name.ifBlank { "Chat" }
         chats.isNotEmpty() -> "Chats"
@@ -99,20 +118,24 @@ fun WhatsViApp(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (selectedChat != null) {
-                        TextButton(onClick = { selectedChatId = null }) {
+                    when {
+                        showDiagnostics -> TextButton(onClick = { showDiagnostics = false }) {
+                            Text("Back")
+                        }
+                        selectedChat != null -> TextButton(onClick = { selectedChatId = null }) {
                             Text("Back")
                         }
                     }
                 },
                 actions = {
-                    if (selectedChat == null) {
+                    if (!showDiagnostics && selectedChat == null) {
                         TextButton(onClick = onSyncNow) { Text("Sync") }
                         if (engineState.state == "stopped") {
                             TextButton(onClick = onStartEngine) { Text("Start") }
                         } else {
                             TextButton(onClick = onStopEngine) { Text("Stop") }
                         }
+                        TextButton(onClick = { showDiagnostics = true }) { Text("Diag") }
                     }
                 }
             )
@@ -124,6 +147,14 @@ fun WhatsViApp(
                 .padding(padding)
         ) {
             when {
+                showDiagnostics -> DiagnosticsScreen(
+                    engineState = engineState,
+                    notificationsAllowed = notificationsAllowed,
+                    onOpenNotificationSettings = onOpenNotificationSettings,
+                    onStartEngine = onStartEngine,
+                    onStopEngine = onStopEngine,
+                    onSyncNow = onSyncNow
+                )
                 qrText != null -> QrContent(qrBitmap)
                 selectedChat != null -> ConversationScreen(
                     chat = selectedChat,
@@ -132,9 +163,15 @@ fun WhatsViApp(
                     onSyncChat = onSyncChat,
                     onSendText = onSendText
                 )
+                selectedChatId != null -> OpeningChatScreen(
+                    chatId = selectedChatId.orEmpty(),
+                    onSyncChat = onSyncChat
+                )
                 chats.isNotEmpty() -> ChatListScreen(
                     chats = chats,
                     engineState = engineState,
+                    notificationsAllowed = notificationsAllowed,
+                    onOpenNotificationSettings = onOpenNotificationSettings,
                     onOpenChat = { selectedChatId = it.id }
                 )
                 engineState.storeReady -> LinkedEmptyScreen(engineState)
@@ -263,9 +300,14 @@ private fun LinkedEmptyScreen(engineState: EngineUiState) {
 private fun ChatListScreen(
     chats: List<ChatEntity>,
     engineState: EngineUiState,
+    notificationsAllowed: Boolean,
+    onOpenNotificationSettings: () -> Unit,
     onOpenChat: (ChatEntity) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
+        if (!notificationsAllowed) {
+            NotificationBanner(onOpenNotificationSettings)
+        }
         Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
             Text(
                 text = "Engine: ${
@@ -301,6 +343,22 @@ private fun ChatRow(chat: ChatEntity, onClick: () -> Unit) {
         else -> "No messages yet"
     }
     ListItem(
+        leadingContent = {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = chat.name.trim().take(1).uppercase().ifBlank { "?" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        },
         headlineContent = {
             Text(
                 text = chat.name.ifBlank { chat.id },
@@ -327,6 +385,150 @@ private fun ChatRow(chat: ChatEntity, onClick: () -> Unit) {
         },
         modifier = Modifier.clickable(onClick = onClick)
     )
+}
+
+@Composable
+private fun NotificationBanner(onOpenNotificationSettings: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Notifications are off",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = "Enable them to get new message alerts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            TextButton(onClick = onOpenNotificationSettings) {
+                Text("Enable")
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpeningChatScreen(chatId: String, onSyncChat: (String) -> Unit) {
+    LaunchedEffect(chatId) { onSyncChat(chatId) }
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Opening chat…",
+            style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticsScreen(
+    engineState: EngineUiState,
+    notificationsAllowed: Boolean,
+    onOpenNotificationSettings: () -> Unit,
+    onStartEngine: () -> Unit,
+    onStopEngine: () -> Unit,
+    onSyncNow: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            DiagnosticCard(title = "Engine") {
+                DiagnosticRow("State", engineState.state)
+                DiagnosticRow(
+                    "Store",
+                    if (engineState.storeReady) "ready" else "not ready"
+                )
+                DiagnosticRow("Chats", engineState.chatCount.toString())
+                DiagnosticRow("Messages", engineState.messageCount.toString())
+                DiagnosticRow(
+                    "Process",
+                    engineState.enginePid.takeIf { it > 0 }?.toString() ?: "—"
+                )
+                DiagnosticRow("App visible", if (engineState.appVisible) "yes" else "no")
+                DiagnosticRow("Active chat", engineState.activeChatId ?: "—")
+                DiagnosticRow(
+                    "QR",
+                    if (engineState.qr != null) "waiting for scan" else "—"
+                )
+            }
+        }
+        item {
+            DiagnosticCard(title = "Last event") {
+                DiagnosticRow("Type", engineState.lastEvent.ifBlank { "—" })
+                DiagnosticRow("When", eventAge(engineState.lastEventAt))
+                DiagnosticRow("Last error", engineState.lastError.ifBlank { "None" })
+            }
+        }
+        item {
+            DiagnosticCard(title = "Notifications") {
+                DiagnosticRow(
+                    "Permission",
+                    if (notificationsAllowed) "enabled" else "blocked"
+                )
+                if (!notificationsAllowed) {
+                    TextButton(onClick = onOpenNotificationSettings) {
+                        Text("Open notification settings")
+                    }
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onSyncNow) { Text("Sync now") }
+                if (engineState.state == "stopped") {
+                    Button(onClick = onStartEngine) { Text("Start") }
+                } else {
+                    OutlinedButton(onClick = onStopEngine) { Text("Stop") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticCard(title: String, content: @Composable () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 @Composable
@@ -499,6 +701,15 @@ private fun messageTime(timestamp: Long, ack: Int): String {
             if (ack > 0) "✓ $time" else time
         }
     }
+}
+
+private fun eventAge(timestampMs: Long): String {
+    if (timestampMs <= 0L) return "—"
+    return DateUtils.getRelativeTimeSpanString(
+        timestampMs,
+        System.currentTimeMillis(),
+        DateUtils.SECOND_IN_MILLIS
+    ).toString()
 }
 
 private fun relativeTime(timestamp: Long): String {
