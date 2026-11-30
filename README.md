@@ -42,7 +42,8 @@ by an isolated engine process.
 | Native conversation view | Done |
 | Lazy per-chat message sync | Done |
 | Cross-process cache reads | Done |
-| Text send | Next |
+| Text send | Done |
+| Delivery/read acks | Done |
 | Notifications | Planned |
 | Media download / upload | Planned |
 
@@ -105,6 +106,11 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
 - Chat snapshots are debounced and deduplicated before crossing the process boundary.
 - Messages are loaded lazily per conversation (latest 200 by default) to keep the cache
   bounded.
+- Text send goes through WhatsApp Web's own `WAWebSendTextMsgChatAction` pipeline. Message
+  text never crosses the IPC bridge into logs; only the chat id and success/failure are
+  logged.
+- Message `change` events update acknowledgements in Room, so delivered/read ticks stay in
+  sync without re-opening a conversation.
 - QR payloads are rendered natively with ZXing and are never logged. Only the payload
   length is written to logcat.
 - No analytics, telemetry, or remote logging is included.
@@ -116,7 +122,7 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
 - [x] **M2** - Native QR login over Messenger IPC
 - [x] **M3** - Store bridge + Room cache
 - [x] **M4** - Chat list + conversation over a cross-process read path
-- [ ] **M4b** - Text send
+- [x] **M4b** - Text send + delivery/read acknowledgement updates
 - [ ] **M5** - Notifications, diagnostics
 - [ ] **M6** - Media, search, and richer message rendering
 
@@ -197,14 +203,14 @@ Key files:
 | File | Purpose |
 | --- | --- |
 | `engine/.../WebViewEngine.kt` | Hidden WebView lifecycle, QR polling, renderer recovery |
-| `engine/.../StoreScript.kt` | Injected JavaScript for chats, messages, and snapshots |
-| `engine/.../EngineService.kt` | Foreground service, IPC, Room writes, cache notifications |
+| `engine/.../StoreScript.kt` | Injected JavaScript for chats, messages, snapshots, and text send |
+| `engine/.../EngineService.kt` | Foreground service, IPC, Room writes, send results, cache notifications |
 | `engine/.../WaviContentProvider.kt` | Read-only cross-process cache bridge |
-| `core/.../ipc/EngineIpc.kt` | Messenger message contract and UI state |
+| `core/.../ipc/EngineIpc.kt` | Messenger message contract, UI state, and send result |
 | `core/.../WaviContract.kt` | ContentProvider authority and URIs |
-| `app/.../client/EngineClient.kt` | UI-process IPC client and state flow |
+| `app/.../client/EngineClient.kt` | UI-process IPC client, state flow, and send results |
 | `app/.../data/ChatRepository.kt` | ContentResolver-backed chat/message flows |
-| `app/.../ui/WhatsViApp.kt` | Link, chat list, and conversation screens |
+| `app/.../ui/WhatsViApp.kt` | Link, chat list, conversation, and composer screens |
 
 ## Privacy and security
 
@@ -218,7 +224,8 @@ Key files:
 
 ## Known limitations
 
-- **Read-only for now.** Text send is the next milestone.
+- **Text send only for now.** Media upload, replies, edits, and reactions are not exposed
+  in the native UI yet.
 - WhatsApp Web's internal module names can change at any time; the Store bridge is
   best-effort and may need updates after a WhatsApp Web release.
 - Message rendering is text-first. Media is represented by type labels for now.
@@ -228,7 +235,7 @@ Key files:
 
 ## Roadmap
 
-- [ ] Text send with optimistic UI and delivery status
+- [x] Text send with delivery status
 - [ ] Notifications for new messages
 - [ ] Media thumbnails and download support
 - [ ] Search across chats and messages

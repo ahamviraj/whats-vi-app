@@ -84,6 +84,16 @@ internal object StoreScript {
             } catch (e) { return null; }
           }
 
+          function postMessage(msg) {
+            var chatId = str(msg && msg.id && msg.id.remote);
+            var m = serializeMessage(msg, chatId);
+            if (m && m.id && m.chatId) {
+              post({ type: 'message', data: m });
+              return true;
+            }
+            return false;
+          }
+
           function chatsSnapshot(cols) {
             try {
               var arr = cols.Chat.getModelsArray() || [];
@@ -119,6 +129,76 @@ internal object StoreScript {
               }
               post({ type: 'messages', chatId: chatId, data: out });
             } catch (e) {}
+          }
+
+          function findChat(cols, chatId) {
+            try {
+              var arr = cols.Chat.getModelsArray() || [];
+              for (var i = 0; i < arr.length; i++) {
+                if (str(arr[i].id) === chatId) { return arr[i]; }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          function sendErrorText(e) {
+            if (!e) { return 'unknown error'; }
+            if (e.message) { return String(e.message); }
+            return String(e);
+          }
+
+          function sendText(chatId, text) {
+            var value = String(text == null ? '' : text);
+            if (!value.trim()) {
+              post({ type: 'send-result', chatId: chatId, ok: false, error: 'empty message' });
+              return;
+            }
+            var cols = window.__WAVI_COLS__;
+            if (!cols) {
+              post({ type: 'send-result', chatId: chatId, ok: false, error: 'store not ready' });
+              return;
+            }
+            var chat = findChat(cols, chatId);
+            if (!chat) {
+              post({ type: 'send-result', chatId: chatId, ok: false, error: 'chat not found' });
+              return;
+            }
+            var done = false;
+            function finish(ok, error, model) {
+              if (done) { return; }
+              done = true;
+              var messageId = '';
+              try { messageId = model ? str(model.id) : ''; } catch (e) {}
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: !!ok,
+                error: error || '',
+                messageId: messageId
+              });
+            }
+            function handle(result) {
+              if (result && typeof result.then === 'function') {
+                result.then(function (model) { finish(true, '', model); },
+                  function (e) { finish(false, sendErrorText(e)); });
+              } else {
+                finish(true, '', result);
+              }
+            }
+            try {
+              var mod = window.require('WAWebSendTextMsgChatAction');
+              if (mod && typeof mod.sendTextMsgToChat === 'function') {
+                handle(mod.sendTextMsgToChat(chat, value));
+                return;
+              }
+            } catch (e) {}
+            try {
+              if (typeof chat.sendMessage === 'function') {
+                handle(chat.sendMessage(value));
+                return;
+              }
+            } catch (e) {}
+            finish(false, 'send API unavailable');
           }
 
           var attempts = 0;
@@ -160,12 +240,10 @@ internal object StoreScript {
             try {
               if (cols.Msg && cols.Msg.on) {
                 cols.Msg.on('add', function (msg) {
-                  var chatId = str(msg && msg.id && msg.id.remote);
-                  var m = serializeMessage(msg, chatId);
-                  if (m && m.id && m.chatId) {
-                    post({ type: 'message', data: m });
-                    scheduleChats();
-                  }
+                  if (postMessage(msg)) { scheduleChats(); }
+                });
+                cols.Msg.on('change', function (msg) {
+                  postMessage(msg);
                 });
               }
             } catch (e) {}
@@ -183,6 +261,19 @@ internal object StoreScript {
                 chatsSnapshot(cols);
               }
             } catch (e) {}
+          };
+
+          window.__WAVI_SEND_TEXT__ = function (chatId, text) {
+            try {
+              sendText(chatId, text);
+            } catch (e) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: sendErrorText(e)
+              });
+            }
           };
 
           init();

@@ -36,10 +36,12 @@ class MainActivity : ComponentActivity() {
                 WhatsViApp(
                     engineState = engineState,
                     chatRepository = chatRepository,
+                    sendResults = engineClient.sendResults,
                     onStartEngine = ::startEngine,
                     onStopEngine = ::stopEngine,
                     onSyncNow = ::syncNow,
-                    onSyncChat = ::syncChat
+                    onSyncChat = ::syncChat,
+                    onSendText = engineClient::sendText
                 )
             }
         }

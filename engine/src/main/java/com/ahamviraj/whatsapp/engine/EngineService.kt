@@ -78,6 +78,18 @@ class EngineService : Service() {
                         ?.takeIf { it.isNotBlank() }
                         ?.let { engine.requestChatSnapshot(it) }
                 }
+                EngineIpc.MSG_SEND_TEXT -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val text = msg.data.getString(EngineIpc.KEY_TEXT).orEmpty()
+                    when {
+                        chatId.isBlank() || text.isBlank() ->
+                            broadcastSendResult(chatId, false, "invalid message", "")
+                        !storeReady ->
+                            broadcastSendResult(chatId, false, "engine not ready", "")
+                        !engine.sendText(chatId, text) ->
+                            broadcastSendResult(chatId, false, "engine unavailable", "")
+                    }
+                }
                 EngineIpc.MSG_SUBSCRIBE -> {
                     msg.replyTo?.let { client ->
                         if (!clients.contains(client)) clients.add(client)
@@ -186,6 +198,18 @@ class EngineService : Service() {
                         }
                         publishStats()
                     }
+                    "send-result" -> {
+                        val chatId = obj.optString("chatId")
+                        val ok = obj.optBoolean("ok")
+                        val error = obj.optString("error")
+                        val messageId = obj.optString("messageId")
+                        Log.i(
+                            TAG,
+                            "Send result chat=$chatId ok=$ok" +
+                                if (ok) "" else " error=$error"
+                        )
+                        broadcastSendResult(chatId, ok, error, messageId)
+                    }
                     "error" -> Log.w(TAG, "Store error: ${obj.optString("error")}")
                 }
             } catch (t: Throwable) {
@@ -220,6 +244,24 @@ class EngineService : Service() {
         } catch (e: RemoteException) {
             clients.remove(client)
             Log.w(TAG, "Dropping stats client: ${e.message}")
+        }
+    }
+
+    private fun broadcastSendResult(chatId: String, ok: Boolean, error: String, messageId: String) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_SEND_RESULT)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_CHAT_ID, chatId)
+                putBoolean(EngineIpc.KEY_OK, ok)
+                putString(EngineIpc.KEY_ERROR, error)
+                putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping send-result client: ${e.message}")
+            }
         }
     }
 

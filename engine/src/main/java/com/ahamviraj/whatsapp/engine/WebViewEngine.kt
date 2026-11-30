@@ -128,6 +128,18 @@ internal class WebViewEngine(
         )
     }
 
+    /** Sends a text message through the page's own send pipeline. */
+    fun sendText(chatId: String, text: String): Boolean {
+        val wv = webView ?: return false
+        val chatArg = JSONObject.quote(chatId)
+        val textArg = JSONObject.quote(text)
+        wv.evaluateJavascript(
+            "window.__WAVI_SEND_TEXT__ && window.__WAVI_SEND_TEXT__($chatArg, $textArg)",
+            null
+        )
+        return true
+    }
+
     private fun create() {
         if (!started) return
         try {

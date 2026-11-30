@@ -15,9 +15,13 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.engine.EngineService
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -32,6 +36,9 @@ class EngineClient(context: Context) {
     private val appContext = context.applicationContext
     private val _state = MutableStateFlow(EngineUiState())
     val state: StateFlow<EngineUiState> = _state.asStateFlow()
+
+    private val _sendResults = MutableSharedFlow<SendResult>(extraBufferCapacity = 8)
+    val sendResults: SharedFlow<SendResult> = _sendResults.asSharedFlow()
 
     private var serviceMessenger: Messenger? = null
     private var bound = false
@@ -63,6 +70,17 @@ class EngineClient(context: Context) {
                             )
                         )
                     }
+                }
+                EngineIpc.MSG_SEND_RESULT -> {
+                    val data = msg.data
+                    _sendResults.tryEmit(
+                        SendResult(
+                            chatId = data.getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
+                            messageId = data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty()
+                        )
+                    )
                 }
                 else -> super.handleMessage(msg)
             }
@@ -147,6 +165,22 @@ class EngineClient(context: Context) {
             messenger.send(msg)
         } catch (e: RemoteException) {
             Log.w(TAG, "Chat sync failed", e)
+        }
+    }
+
+    fun sendText(chatId: String, text: String): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val msg = Message.obtain(null, EngineIpc.MSG_SEND_TEXT)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_TEXT, text)
+        }
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Send failed", e)
+            false
         }
     }
 

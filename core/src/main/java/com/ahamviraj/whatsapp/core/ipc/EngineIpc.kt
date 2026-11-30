@@ -12,18 +12,34 @@ object EngineIpc {
     const val MSG_UNSUBSCRIBE = 4
     const val MSG_SYNC_NOW = 5
     const val MSG_SYNC_CHAT = 6
+    const val MSG_SEND_TEXT = 7
 
     const val MSG_STATE = 10
     const val MSG_QR = 11
     const val MSG_STATS = 12
+    const val MSG_SEND_RESULT = 13
 
     const val KEY_STATE = "state"
     const val KEY_QR = "qr"
     const val KEY_CHAT_ID = "chatId"
+    const val KEY_TEXT = "text"
+    const val KEY_OK = "ok"
+    const val KEY_ERROR = "error"
+    const val KEY_MESSAGE_ID = "messageId"
     const val KEY_STORE_READY = "storeReady"
     const val KEY_CHAT_COUNT = "chatCount"
     const val KEY_MESSAGE_COUNT = "messageCount"
 }
+
+/**
+ * Outcome of one send attempt. [error] is a short diagnostic, never message text.
+ */
+data class SendResult(
+    val chatId: String,
+    val ok: Boolean,
+    val error: String = "",
+    val messageId: String = ""
+)
 
 /**
  * Snapshot of what the engine is doing, as observed by the UI.

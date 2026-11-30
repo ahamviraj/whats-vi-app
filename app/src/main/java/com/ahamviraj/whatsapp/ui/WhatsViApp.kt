@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,8 +55,11 @@ import androidx.compose.ui.unit.dp
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 import java.util.Date
 
@@ -62,10 +68,12 @@ import java.util.Date
 fun WhatsViApp(
     engineState: EngineUiState,
     chatRepository: ChatRepository,
+    sendResults: SharedFlow<SendResult>,
     onStartEngine: () -> Unit,
     onStopEngine: () -> Unit,
     onSyncNow: () -> Unit,
-    onSyncChat: (String) -> Unit
+    onSyncChat: (String) -> Unit,
+    onSendText: (String, String) -> Boolean
 ) {
     var selectedChatId by rememberSaveable { mutableStateOf<String?>(null) }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
@@ -120,7 +128,9 @@ fun WhatsViApp(
                 selectedChat != null -> ConversationScreen(
                     chat = selectedChat,
                     repository = chatRepository,
-                    onSyncChat = onSyncChat
+                    sendResults = sendResults,
+                    onSyncChat = onSyncChat,
+                    onSendText = onSendText
                 )
                 chats.isNotEmpty() -> ChatListScreen(
                     chats = chats,
@@ -323,15 +333,39 @@ private fun ChatRow(chat: ChatEntity, onClick: () -> Unit) {
 private fun ConversationScreen(
     chat: ChatEntity,
     repository: ChatRepository,
-    onSyncChat: (String) -> Unit
+    sendResults: SharedFlow<SendResult>,
+    onSyncChat: (String) -> Unit,
+    onSendText: (String, String) -> Boolean
 ) {
     val messages by remember(chat.id) {
         repository.observeMessages(chat.id)
     }.collectAsState(initial = emptyList())
     val listState = rememberLazyListState()
+    var draft by rememberSaveable(chat.id) { mutableStateOf("") }
+    var sending by remember(chat.id) { mutableStateOf(false) }
+    var sendError by remember(chat.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(chat.id) {
         onSyncChat(chat.id)
+    }
+    LaunchedEffect(chat.id, sendResults) {
+        sendResults.collect { result ->
+            if (result.chatId == chat.id) {
+                sending = false
+                sendError = if (result.ok) null else {
+                    result.error.ifBlank { "Send failed" }
+                }
+            }
+        }
+    }
+    LaunchedEffect(sending) {
+        if (sending) {
+            delay(SEND_TIMEOUT_MS)
+            if (sending) {
+                sending = false
+                sendError = "No response from engine"
+            }
+        }
     }
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -339,27 +373,81 @@ private fun ConversationScreen(
         }
     }
 
-    if (messages.isEmpty()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
         Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Loading messages…",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-    } else {
-        LazyColumn(
-            state = listState,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            contentPadding = PaddingValues(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .weight(1f)
+                .fillMaxWidth()
         ) {
-            items(messages, key = { it.id }) { message ->
-                MessageBubble(message)
+            if (messages.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Loading messages…",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        MessageBubble(message)
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Message") },
+                    maxLines = 4
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val text = draft.trim()
+                        if (text.isEmpty() || sending) return@Button
+                        sendError = null
+                        if (onSendText(chat.id, text)) {
+                            sending = true
+                            draft = ""
+                        } else {
+                            sendError = "Engine is not connected"
+                        }
+                    },
+                    enabled = draft.isNotBlank() && !sending
+                ) {
+                    Text(if (sending) "Sending…" else "Send")
+                }
+            }
+            sendError?.let { error ->
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                )
             }
         }
     }
@@ -466,3 +554,4 @@ private fun statusLabel(state: String, hasQr: Boolean, linked: Boolean): String 
 }
 
 private const val QR_SIZE_PX = 768
+private const val SEND_TIMEOUT_MS = 15_000L
