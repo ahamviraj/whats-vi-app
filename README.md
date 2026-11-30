@@ -46,6 +46,7 @@ by an isolated engine process.
 | Delivery/read acks | Done |
 | Notifications | Done |
 | Diagnostics screen | Done |
+| Chat and message search | Done |
 | Media download / upload | Planned |
 
 ## Architecture
@@ -117,6 +118,9 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
   tapping a notification deep-links to that conversation.
 - The diagnostics screen exposes engine state, cache counts, process id, last event/error,
   QR availability, and notification permission without leaving the app.
+- Search is served by a `search` ContentProvider path over the local Room cache. Chat-name
+  matches and message-body matches are returned together, with chat matches first, using
+  case-insensitive `instr` matching and a default limit of 50 results.
 - QR payloads are rendered natively with ZXing and are never logged. Only the payload
   length is written to logcat.
 - No analytics, telemetry, or remote logging is included.
@@ -130,7 +134,8 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
 - [x] **M4** - Chat list + conversation over a cross-process read path
 - [x] **M4b** - Text send + delivery/read acknowledgement updates
 - [x] **M5** - Notifications, diagnostics
-- [ ] **M6** - Media, search, and richer message rendering
+- [x] **M6a** - Search across chats and messages
+- [ ] **M6b** - Media, richer message rendering
 
 ## Tech stack
 
@@ -236,6 +241,8 @@ Key files:
 - WhatsApp Web's internal module names can change at any time; the Store bridge is
   best-effort and may need updates after a WhatsApp Web release.
 - Message rendering is text-first. Media is represented by type labels for now.
+- Search covers the local cache only (chat snapshots and the latest 200 messages per
+  conversation); media content is not indexed.
 - Background survival depends on Android's foreground-service and battery policies.
 - Notifications are best-effort: they require the system permission, are suppressed while
   the app is visible, and depend on WhatsApp Web's Store emitting the message event.
@@ -248,7 +255,7 @@ Key files:
 - [x] Notifications for new messages
 - [x] Diagnostics and engine health screen
 - [ ] Media thumbnails and download support
-- [ ] Search across chats and messages
+- [x] Search across chats and messages
 - [ ] Better group message attribution
 - [ ] Battery and wake-lock settings
 

@@ -7,11 +7,14 @@ import android.net.Uri
 import com.ahamviraj.whatsapp.core.WaviContract
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
+import com.ahamviraj.whatsapp.core.db.SearchResult
+import com.ahamviraj.whatsapp.core.db.SearchResultKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 
 /**
  * UI-process view of the engine's read-only cache.
@@ -34,6 +37,21 @@ class ChatRepository(context: Context) {
             .appendQueryParameter(WaviContract.QUERY_LIMIT, limit.toString())
             .build()
         return observe(WaviContract.messagesUri(chatId)) { queryMessages(queryUri) }
+    }
+
+    suspend fun search(
+        query: String,
+        limit: Int = WaviContract.DEFAULT_SEARCH_LIMIT
+    ): List<SearchResult> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        val cursor = resolver.query(WaviContract.searchUri(trimmed, limit), null, null, null, null)
+            ?: return@withContext emptyList()
+        cursor.use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.toSearchResult())
+            }
+        }
     }
 
     private fun <T> observe(uri: Uri, loader: () -> List<T>): Flow<List<T>> = callbackFlow {
@@ -99,5 +117,21 @@ class ChatRepository(context: Context) {
         isForwarded = getInt(getColumnIndexOrThrow("isForwarded")) != 0,
         ack = getInt(getColumnIndexOrThrow("ack")),
         updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
+    )
+
+    private fun Cursor.toSearchResult(): SearchResult = SearchResult(
+        kind = if (getString(getColumnIndexOrThrow("kind")) == "chat") {
+            SearchResultKind.CHAT
+        } else {
+            SearchResultKind.MESSAGE
+        },
+        chatId = getString(getColumnIndexOrThrow("chatId")),
+        chatName = getString(getColumnIndexOrThrow("chatName")).orEmpty(),
+        isGroup = getInt(getColumnIndexOrThrow("isGroup")) != 0,
+        messageId = getString(getColumnIndexOrThrow("messageId")),
+        body = getString(getColumnIndexOrThrow("body")).orEmpty(),
+        timestamp = getLong(getColumnIndexOrThrow("timestamp")),
+        type = getString(getColumnIndexOrThrow("type")).orEmpty(),
+        fromMe = getInt(getColumnIndexOrThrow("fromMe")) != 0
     )
 }

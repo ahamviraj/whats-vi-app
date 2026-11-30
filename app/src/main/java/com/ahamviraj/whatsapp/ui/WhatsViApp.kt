@@ -53,12 +53,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
+import com.ahamviraj.whatsapp.core.db.SearchResult
+import com.ahamviraj.whatsapp.core.db.SearchResultKind
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,6 +88,7 @@ fun WhatsViApp(
 ) {
     var selectedChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
     val qrText = engineState.qr
@@ -172,7 +177,10 @@ fun WhatsViApp(
                     engineState = engineState,
                     notificationsAllowed = notificationsAllowed,
                     onOpenNotificationSettings = onOpenNotificationSettings,
-                    onOpenChat = { selectedChatId = it.id }
+                    repository = chatRepository,
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    onOpenChat = { selectedChatId = it }
                 )
                 engineState.storeReady -> LinkedEmptyScreen(engineState)
                 else -> IdleScreen(
@@ -302,8 +310,33 @@ private fun ChatListScreen(
     engineState: EngineUiState,
     notificationsAllowed: Boolean,
     onOpenNotificationSettings: () -> Unit,
-    onOpenChat: (ChatEntity) -> Unit
+    repository: ChatRepository,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onOpenChat: (String) -> Unit
 ) {
+    var searchResults by remember { mutableStateOf(emptyList<SearchResult>()) }
+    var searchLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(searchQuery) {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            searchResults = emptyList()
+            searchLoading = false
+            return@LaunchedEffect
+        }
+        searchLoading = true
+        delay(250)
+        searchResults = try {
+            repository.search(query)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        searchLoading = false
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (!notificationsAllowed) {
             NotificationBanner(onOpenNotificationSettings)
@@ -323,11 +356,148 @@ private fun ChatListScreen(
                 style = MaterialTheme.typography.labelMedium
             )
         }
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(chats, key = { it.id }) { chat ->
-                ChatRow(chat = chat, onClick = { onOpenChat(chat) })
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            placeholder = { Text("Search chats and messages") },
+            singleLine = true,
+            trailingIcon = {
+                if (searchQuery.isNotBlank()) {
+                    TextButton(onClick = { onSearchQueryChange("") }) {
+                        Text("Clear")
+                    }
+                }
+            }
+        )
+        if (searchQuery.isBlank()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(chats, key = { it.id }) { chat ->
+                    ChatRow(chat = chat, onClick = { onOpenChat(chat.id) })
+                    HorizontalDivider()
+                }
+            }
+        } else {
+            SearchResultsList(
+                query = searchQuery.trim(),
+                results = searchResults,
+                loading = searchLoading,
+                onOpenChat = onOpenChat
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchResultsList(
+    query: String,
+    results: List<SearchResult>,
+    loading: Boolean,
+    onOpenChat: (String) -> Unit
+) {
+    when {
+        loading && results.isEmpty() -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Searching…", style = MaterialTheme.typography.bodyMedium)
+        }
+        results.isEmpty() -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "No matches for \"$query\"",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
+        }
+        else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(
+                items = results,
+                key = {
+                    if (it.kind == SearchResultKind.CHAT) {
+                        "chat-${it.chatId}"
+                    } else {
+                        "message-${it.messageId ?: it.chatId}-${it.timestamp}"
+                    }
+                }
+            ) { result ->
+                SearchResultRow(
+                    result = result,
+                    query = query,
+                    onClick = { onOpenChat(result.chatId) }
+                )
                 HorizontalDivider()
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(result: SearchResult, query: String, onClick: () -> Unit) {
+    val title = result.chatName.ifBlank { result.chatId }
+    val snippet = when {
+        result.kind == SearchResultKind.CHAT -> {
+            chatPreviewText(result.body).ifBlank { "Open chat" }
+        }
+        result.body.isNotBlank() -> searchSnippet(chatPreviewText(result.body), query)
+        else -> typeLabel(result.type)
+    }
+    val preview = if (result.fromMe) "You: $snippet" else snippet
+    ListItem(
+        leadingContent = { InitialAvatar(title) },
+        headlineContent = {
+            Text(
+                text = title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        supportingContent = {
+            Column {
+                Text(
+                    text = if (result.kind == SearchResultKind.CHAT) {
+                        "Chat"
+                    } else {
+                        "Message"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = preview,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        trailingContent = {
+            Text(
+                text = relativeTime(result.timestamp),
+                style = MaterialTheme.typography.labelSmall
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClick)
+    )
+}
+
+@Composable
+private fun InitialAvatar(name: String, size: Dp = 40.dp) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = name.trim().take(1).uppercase().ifBlank { "?" },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
@@ -343,22 +513,7 @@ private fun ChatRow(chat: ChatEntity, onClick: () -> Unit) {
         else -> "No messages yet"
     }
     ListItem(
-        leadingContent = {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = chat.name.trim().take(1).uppercase().ifBlank { "?" },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        },
+        leadingContent = { InitialAvatar(chat.name) },
         headlineContent = {
             Text(
                 text = chat.name.ifBlank { chat.id },
@@ -725,6 +880,18 @@ private fun relativeTime(timestamp: Long): String {
 private fun chatPreviewText(raw: String): String {
     if (raw.length < 3 || !raw.startsWith("[") || !raw.endsWith("]")) return raw
     return typeLabel(raw.substring(1, raw.length - 1))
+}
+
+private fun searchSnippet(body: String, query: String, maxLength: Int = 90): String {
+    val text = body.replace(Regex("\\s+"), " ").trim()
+    if (text.length <= maxLength) return text
+    val index = text.indexOf(query, ignoreCase = true)
+    if (index < 0) return text.take(maxLength).trimEnd() + "…"
+    val start = (index - maxLength / 3).coerceAtLeast(0)
+    val end = (start + maxLength).coerceAtMost(text.length)
+    val prefix = if (start > 0) "…" else ""
+    val suffix = if (end < text.length) "…" else ""
+    return prefix + text.substring(start, end).trim() + suffix
 }
 
 private fun typeLabel(type: String): String = when (type) {

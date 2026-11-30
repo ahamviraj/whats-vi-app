@@ -10,6 +10,8 @@ import android.net.Uri
 import com.ahamviraj.whatsapp.core.WaviContract
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
+import com.ahamviraj.whatsapp.core.db.SearchResult
+import com.ahamviraj.whatsapp.core.db.SearchResultKind
 import com.ahamviraj.whatsapp.core.db.WaviDatabase
 import kotlinx.coroutines.runBlocking
 
@@ -27,6 +29,7 @@ class WaviContentProvider : ContentProvider() {
     private val matcher = UriMatcher(UriMatcher.NO_MATCH).apply {
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_CHATS, MATCH_CHATS)
         addURI(WaviContract.AUTHORITY, "${WaviContract.PATH_MESSAGES}/*", MATCH_MESSAGES)
+        addURI(WaviContract.AUTHORITY, WaviContract.PATH_SEARCH, MATCH_SEARCH)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATS, MATCH_STATS)
     }
 
@@ -49,6 +52,16 @@ class WaviContentProvider : ContentProvider() {
                 ?: WaviContract.DEFAULT_MESSAGE_LIMIT
             messagesCursor(runBlocking { db.messageDao().getRecentForChat(chatId, limit) })
         }
+        MATCH_SEARCH -> {
+            val query = uri.getQueryParameter(WaviContract.QUERY_SEARCH)
+                ?.trim()
+                .orEmpty()
+            val limit = uri.getQueryParameter(WaviContract.QUERY_LIMIT)
+                ?.toIntOrNull()
+                ?.coerceIn(1, 200)
+                ?: WaviContract.DEFAULT_SEARCH_LIMIT
+            searchCursor(runBlocking { searchResults(query, limit) })
+        }
         MATCH_STATS -> statsCursor(
             chats = runBlocking { db.chatDao().count() },
             messages = runBlocking { db.messageDao().count() }
@@ -59,6 +72,7 @@ class WaviContentProvider : ContentProvider() {
     override fun getType(uri: Uri): String? = when (matcher.match(uri)) {
         MATCH_CHATS -> WaviContract.MIME_CHATS
         MATCH_MESSAGES -> WaviContract.MIME_MESSAGES
+        MATCH_SEARCH -> WaviContract.MIME_SEARCH
         MATCH_STATS -> WaviContract.MIME_STATS
         else -> null
     }
@@ -117,6 +131,66 @@ class WaviContentProvider : ContentProvider() {
             }
         }
 
+    private suspend fun searchResults(query: String, limit: Int): List<SearchResult> {
+        if (query.isBlank()) return emptyList()
+        val chatMatches = db.chatDao().search(query, limit)
+        val messageMatches = db.messageDao().search(query, limit)
+        val chats = db.chatDao().getAll().associateBy { it.id }
+        return buildList {
+            chatMatches.forEach { chat ->
+                add(
+                    SearchResult(
+                        kind = SearchResultKind.CHAT,
+                        chatId = chat.id,
+                        chatName = chat.name.ifBlank { chat.id },
+                        isGroup = chat.isGroup,
+                        messageId = null,
+                        body = chat.lastMessageText,
+                        timestamp = chat.timestamp,
+                        type = "chat",
+                        fromMe = chat.lastMessageFromMe
+                    )
+                )
+            }
+            messageMatches.forEach { message ->
+                val chat = chats[message.chatId]
+                add(
+                    SearchResult(
+                        kind = SearchResultKind.MESSAGE,
+                        chatId = message.chatId,
+                        chatName = chat?.name?.takeIf { it.isNotBlank() }
+                            ?: message.chatId,
+                        isGroup = chat?.isGroup ?: false,
+                        messageId = message.id,
+                        body = message.body,
+                        timestamp = message.timestamp,
+                        type = message.type,
+                        fromMe = message.fromMe
+                    )
+                )
+            }
+        }
+    }
+
+    private fun searchCursor(results: List<SearchResult>): Cursor =
+        MatrixCursor(SEARCH_COLUMNS, results.size).apply {
+            results.forEach { result ->
+                addRow(
+                    arrayOf<Any?>(
+                        result.kind.name.lowercase(),
+                        result.chatId,
+                        result.chatName,
+                        if (result.isGroup) 1 else 0,
+                        result.messageId,
+                        result.body,
+                        result.timestamp,
+                        result.type,
+                        if (result.fromMe) 1 else 0
+                    )
+                )
+            }
+        }
+
     private fun statsCursor(chats: Int, messages: Int): Cursor =
         MatrixCursor(STATS_COLUMNS, 1).apply {
             addRow(arrayOf<Any?>(chats, messages))
@@ -125,7 +199,8 @@ class WaviContentProvider : ContentProvider() {
     companion object {
         private const val MATCH_CHATS = 1
         private const val MATCH_MESSAGES = 2
-        private const val MATCH_STATS = 3
+        private const val MATCH_SEARCH = 3
+        private const val MATCH_STATS = 4
 
         private val CHAT_COLUMNS = arrayOf(
             "id",
@@ -152,6 +227,18 @@ class WaviContentProvider : ContentProvider() {
             "isForwarded",
             "ack",
             "updatedAt"
+        )
+
+        private val SEARCH_COLUMNS = arrayOf(
+            "kind",
+            "chatId",
+            "chatName",
+            "isGroup",
+            "messageId",
+            "body",
+            "timestamp",
+            "type",
+            "fromMe"
         )
 
         private val STATS_COLUMNS = arrayOf("chatCount", "messageCount")

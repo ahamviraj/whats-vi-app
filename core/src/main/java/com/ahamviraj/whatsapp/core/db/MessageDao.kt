@@ -20,6 +20,12 @@ interface MessageDao {
     )
     suspend fun getRecentForChat(chatId: String, limit: Int): List<MessageEntity>
 
+    @Query(
+        "SELECT * FROM messages WHERE instr(lower(body), lower(:query)) > 0 " +
+            "ORDER BY timestamp DESC LIMIT :limit"
+    )
+    suspend fun search(query: String, limit: Int): List<MessageEntity>
+
     @Query("SELECT COUNT(*) FROM messages")
     suspend fun count(): Int
 

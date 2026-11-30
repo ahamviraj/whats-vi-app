@@ -14,10 +14,13 @@ object WaviContract {
 
     const val PATH_CHATS = "chats"
     const val PATH_MESSAGES = "messages"
+    const val PATH_SEARCH = "search"
     const val PATH_STATS = "stats"
 
     const val QUERY_LIMIT = "limit"
+    const val QUERY_SEARCH = "q"
     const val DEFAULT_MESSAGE_LIMIT = 200
+    const val DEFAULT_SEARCH_LIMIT = 50
 
     private val BASE_URI: Uri = Uri.parse("content://$AUTHORITY")
 
@@ -26,9 +29,17 @@ object WaviContract {
     fun messagesUri(chatId: String): Uri =
         BASE_URI.buildUpon().appendPath(PATH_MESSAGES).appendPath(chatId).build()
 
+    fun searchUri(query: String, limit: Int = DEFAULT_SEARCH_LIMIT): Uri =
+        BASE_URI.buildUpon()
+            .appendPath(PATH_SEARCH)
+            .appendQueryParameter(QUERY_SEARCH, query)
+            .appendQueryParameter(QUERY_LIMIT, limit.toString())
+            .build()
+
     fun statsUri(): Uri = BASE_URI.buildUpon().appendPath(PATH_STATS).build()
 
     const val MIME_CHATS = "vnd.android.cursor.dir/vnd.$AUTHORITY.chats"
     const val MIME_MESSAGES = "vnd.android.cursor.dir/vnd.$AUTHORITY.messages"
+    const val MIME_SEARCH = "vnd.android.cursor.dir/vnd.$AUTHORITY.search"
     const val MIME_STATS = "vnd.android.cursor.item/vnd.$AUTHORITY.stats"
 }
