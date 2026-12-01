@@ -1,0 +1,2342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Whats Vi — UI/UX inspiration</title>
+<style>
+  :root {
+    --paper: #f6f4ee;
+    --paper-2: #efebe2;
+    --ink: #14201c;
+    --muted: #6f7a75;
+    --green: #0e5c46;
+    --green-2: #1f7a5f;
+    --mint: #d9f2e6;
+    --mint-2: #bce8d3;
+    --coral: #ff6b5e;
+    --amber: #f5b942;
+    --lavender: #c8b6ff;
+    --blue: #4c8dff;
+    --line: rgba(20, 32, 28, 0.08);
+    --card: #ffffff;
+    --shadow: 0 24px 70px rgba(16, 32, 26, 0.16);
+    --radius: 28px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #e8e5dd;
+    color: var(--ink);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body.capture {
+    background: transparent;
+  }
+
+  .gallery {
+    padding: 58px 54px 72px;
+    display: grid;
+    grid-template-columns: repeat(4, 390px);
+    gap: 48px 34px;
+    align-items: start;
+  }
+
+  .gallery-head {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 30px;
+    margin-bottom: 6px;
+  }
+
+  .gallery-head .eyebrow {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--green);
+    margin-bottom: 10px;
+  }
+
+  .gallery-head h1 {
+    font-size: 46px;
+    letter-spacing: -0.055em;
+    line-height: 0.95;
+    margin: 0;
+  }
+
+  .gallery-head p {
+    max-width: 380px;
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  .item {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .label {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 0 4px;
+  }
+
+  .label strong {
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+
+  .label span {
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 700;
+  }
+
+  .phone {
+    width: 390px;
+    height: 844px;
+    border-radius: 44px;
+    background: var(--paper);
+    overflow: hidden;
+    position: relative;
+    box-shadow: var(--shadow);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    isolation: isolate;
+  }
+
+  .phone.dark {
+    background: #0d1412;
+    color: #f4f7f5;
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .phone::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 44px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  .statusbar {
+    height: 44px;
+    padding: 0 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    position: relative;
+    z-index: 20;
+  }
+
+  .statusbar .icons {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .statusbar svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .phone.dark .statusbar {
+    color: #f4f7f5;
+  }
+
+  .screen {
+    height: calc(844px - 44px);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .home-bar {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 112px;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(20, 32, 28, 0.18);
+    z-index: 60;
+  }
+
+  .phone.dark .home-bar {
+    background: rgba(255, 255, 255, 0.32);
+  }
+
+  svg {
+    display: block;
+  }
+
+  .icon { width: 20px; height: 20px; }
+  .icon-sm { width: 16px; height: 16px; }
+  .icon-xs { width: 13px; height: 13px; }
+  .icon-lg { width: 24px; height: 24px; }
+  .muted { color: var(--muted); }
+
+  .avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    flex: 0 0 auto;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .avatar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.28), transparent 55%);
+    pointer-events: none;
+  }
+
+  .av-1 { background: linear-gradient(145deg, #0e5c46, #2fcb8a); }
+  .av-2 { background: linear-gradient(145deg, #ff6b5e, #f5b942); }
+  .av-3 { background: linear-gradient(145deg, #4c8dff, #c8b6ff); }
+  .av-4 { background: linear-gradient(145deg, #14201c, #1f7a5f); }
+  .av-5 { background: linear-gradient(145deg, #c8b6ff, #ff6b5e); }
+  .av-6 { background: linear-gradient(145deg, #f5b942, #ff6b5e); }
+  .av-7 { background: linear-gradient(145deg, #2fcb8a, #4c8dff); }
+
+  .badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--coral);
+    color: #fff;
+    border: 2px solid var(--paper);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    font-weight: 800;
+    z-index: 2;
+  }
+
+  .logo {
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    background: linear-gradient(145deg, var(--green), #0a3e30);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 10px 22px rgba(14, 92, 70, 0.28);
+    flex: 0 0 auto;
+  }
+
+  .logo svg { width: 22px; height: 22px; }
+
+  .photo {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(135deg, #0e5c46, #2fcb8a);
+  }
+
+  .photo::before {
+    content: "";
+    position: absolute;
+    width: 120%;
+    height: 120%;
+    left: -20%;
+    top: -30%;
+    background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.55), transparent 28%);
+    mix-blend-mode: soft-light;
+  }
+
+  .photo.a {
+    background:
+      radial-gradient(circle at 18% 16%, rgba(255, 255, 255, 0.8), transparent 24%),
+      linear-gradient(135deg, #0e5c46 0%, #1f7a5f 38%, #2fcb8a 66%, #f5b942 100%);
+  }
+
+  .photo.b {
+    background:
+      radial-gradient(circle at 76% 20%, rgba(255, 235, 170, 0.95), transparent 26%),
+      linear-gradient(160deg, #ff8a7a 0%, #ff6b5e 34%, #c8b6ff 68%, #4c8dff 100%);
+  }
+
+  .photo.c {
+    background:
+      radial-gradient(circle at 30% 76%, rgba(217, 242, 230, 0.85), transparent 28%),
+      linear-gradient(145deg, #0d1412 0%, #0e5c46 42%, #1f7a5f 68%, #2fcb8a 100%);
+  }
+
+  .photo.d {
+    background:
+      radial-gradient(circle at 70% 70%, rgba(255, 255, 255, 0.65), transparent 26%),
+      linear-gradient(135deg, #c8b6ff 0%, #ff6b5e 54%, #f5b942 100%);
+  }
+
+  .photo.e {
+    background:
+      radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.5), transparent 28%),
+      linear-gradient(145deg, #0e5c46 0%, #4c8dff 100%);
+  }
+
+  .photo.f {
+    background:
+      radial-gradient(circle at 80% 22%, rgba(255, 255, 255, 0.75), transparent 24%),
+      linear-gradient(145deg, #f5b942 0%, #ff6b5e 100%);
+  }
+
+  /* ---------- Screen 1: Chats ---------- */
+
+  .home-head {
+    padding: 8px 24px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand h1 {
+    margin: 0;
+    font-size: 23px;
+    letter-spacing: -0.045em;
+    line-height: 1;
+  }
+
+  .brand p {
+    margin: 5px 0 0;
+    font-size: 10.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #2fcb8a;
+    box-shadow: 0 0 0 3px rgba(47, 203, 138, 0.14);
+  }
+
+  .searchbar {
+    margin: 2px 24px 0;
+    height: 48px;
+    border-radius: 16px;
+    background: #fff;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+    box-shadow: 0 8px 20px rgba(16, 32, 26, 0.04);
+    color: #8a948f;
+  }
+
+  .searchbar span {
+    flex: 1;
+    font-size: 12.5px;
+  }
+
+  .stories {
+    display: flex;
+    gap: 14px;
+    padding: 16px 24px 6px;
+    overflow: hidden;
+  }
+
+  .story {
+    width: 62px;
+    flex: 0 0 auto;
+    text-align: center;
+  }
+
+  .story-ring {
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    padding: 3px;
+    background: conic-gradient(from 180deg, #ff6b5e, #f5b942, #2fcb8a, #4c8dff, #ff6b5e);
+    display: grid;
+    place-items: center;
+  }
+
+  .story-ring .avatar {
+    width: 50px;
+    height: 50px;
+    border: 2px solid var(--paper);
+    font-size: 14px;
+  }
+
+  .story.add .story-ring {
+    background: var(--mint);
+  }
+
+  .story.add .story-ring .avatar {
+    background: #fff;
+    color: var(--green);
+    border: 1px dashed rgba(14, 92, 70, 0.38);
+  }
+
+  .story p {
+    margin: 6px 0 0;
+    font-size: 9.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chips {
+    display: flex;
+    gap: 8px;
+    padding: 8px 24px 2px;
+  }
+
+  .chip {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    background: #fff;
+    border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+
+  .chip.active {
+    background: var(--ink);
+    color: #fff;
+    border-color: var(--ink);
+  }
+
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 24px 4px;
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    font-weight: 800;
+  }
+
+  .chat-list {
+    flex: 1;
+    padding: 0 12px 96px;
+    overflow: hidden;
+  }
+
+  .chat-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 18px;
+  }
+
+  .chat-row.pinned {
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.86);
+    box-shadow: 0 10px 24px rgba(16, 32, 26, 0.045);
+    margin-bottom: 4px;
+  }
+
+  .chat-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .chat-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: baseline;
+  }
+
+  .chat-name {
+    font-size: 13.5px;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-time {
+    font-size: 9.5px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .chat-preview {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-preview strong {
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .unread {
+    min-width: 19px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--coral);
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+  }
+
+  .mini-thumb {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    flex: 0 0 auto;
+  }
+
+  .voice-wave {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 12px;
+  }
+
+  .voice-wave i {
+    width: 2px;
+    border-radius: 2px;
+    background: var(--green-2);
+    display: block;
+  }
+
+  .bottom-nav {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 76px;
+    padding: 0 18px 10px;
+    background: rgba(246, 244, 238, 0.9);
+    backdrop-filter: blur(20px);
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    z-index: 30;
+  }
+
+  .nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 8.5px;
+    font-weight: 700;
+    color: var(--muted);
+    position: relative;
+  }
+
+  .nav-icon {
+    width: 38px;
+    height: 28px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+  }
+
+  .nav-item.active {
+    color: var(--green);
+  }
+
+  .nav-item.active .nav-icon {
+    background: var(--mint);
+  }
+
+  .nav-item .nav-badge {
+    position: absolute;
+    top: -3px;
+    right: 1px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--coral);
+    color: #fff;
+    font-size: 8px;
+    display: grid;
+    place-items: center;
+    border: 2px solid var(--paper);
+  }
+
+  .fab {
+    position: absolute;
+    right: 22px;
+    bottom: 88px;
+    width: 54px;
+    height: 54px;
+    border-radius: 18px;
+    background: var(--green);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 16px 32px rgba(14, 92, 70, 0.34);
+    z-index: 40;
+  }
+
+  /* ---------- Screen 2: Conversation ---------- */
+
+  .chat-head {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 6px 16px 10px;
+    background: rgba(246, 244, 238, 0.9);
+    backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--line);
+    z-index: 20;
+  }
+
+  .chat-head .avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 12px;
+  }
+
+  .chat-head h2 {
+    margin: 0;
+    font-size: 14.5px;
+    letter-spacing: -0.02em;
+  }
+
+  .chat-head p {
+    margin: 2px 0 0;
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+
+  .head-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.66);
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    flex: 0 0 auto;
+  }
+
+  .icon-btn.green {
+    background: var(--green);
+    color: #fff;
+    border-color: transparent;
+  }
+
+  .chat-scroll {
+    flex: 1;
+    padding: 12px 14px 0;
+    overflow: hidden;
+    background-image: radial-gradient(rgba(14, 92, 70, 0.055) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+
+  .date-chip {
+    width: max-content;
+    margin: 0 auto 13px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.76);
+    border: 1px solid var(--line);
+    font-size: 9.5px;
+    color: var(--muted);
+    font-weight: 700;
+  }
+
+  .msg-row {
+    display: flex;
+    margin-bottom: 9px;
+  }
+
+  .msg-row.me {
+    justify-content: flex-end;
+  }
+
+  .bubble {
+    max-width: 292px;
+    padding: 9px 11px;
+    border-radius: 19px 19px 19px 6px;
+    background: #fff;
+    box-shadow: 0 8px 20px rgba(16, 32, 26, 0.05);
+  }
+
+  .msg-row.me .bubble {
+    border-radius: 19px 19px 6px 19px;
+    background: var(--mint);
+  }
+
+  .sender {
+    margin-bottom: 3px;
+    font-size: 9.5px;
+    font-weight: 800;
+    color: var(--green);
+  }
+
+  .bubble p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .bubble .time {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    font-size: 8.5px;
+    color: var(--muted);
+  }
+
+  .media-bubble {
+    max-width: 292px;
+    padding: 4px 4px 8px;
+    border-radius: 22px;
+    background: #fff;
+    box-shadow: 0 12px 28px rgba(16, 32, 26, 0.09);
+  }
+
+  .media-bubble .photo {
+    height: 166px;
+    border-radius: 18px;
+  }
+
+  .media-bubble .caption {
+    padding: 8px 8px 0;
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+
+  .reactions {
+    display: flex;
+    gap: 4px;
+    padding: 7px 6px 0;
+  }
+
+  .reaction {
+    height: 21px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: #f4f1e9;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 9.5px;
+    font-weight: 700;
+  }
+
+  .voice-bubble {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 232px;
+  }
+
+  .play-btn {
+    width: 33px;
+    height: 33px;
+    border-radius: 50%;
+    background: var(--green);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+  }
+
+  .wave {
+    flex: 1;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .wave i {
+    flex: 1;
+    border-radius: 2px;
+    background: rgba(14, 92, 70, 0.44);
+  }
+
+  .voice-time {
+    font-size: 8.5px;
+    color: var(--muted);
+  }
+
+  .typing {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 6px 0;
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+
+  .typing .dots {
+    display: flex;
+    gap: 3px;
+  }
+
+  .typing .dots i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--green-2);
+  }
+
+  .composer {
+    margin: 9px 12px 13px;
+    height: 58px;
+    padding: 0 8px 0 12px;
+    border-radius: 22px;
+    background: #fff;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-shadow: 0 12px 26px rgba(16, 32, 26, 0.08);
+  }
+
+  .composer .field {
+    flex: 1;
+    font-size: 12px;
+    color: #8a948f;
+  }
+
+  .composer .send {
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    background: var(--green);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+  }
+
+  /* ---------- Screen 3: Media viewer ---------- */
+
+  .viewer {
+    background: #0b100e;
+    color: #f4f7f5;
+  }
+
+  .viewer-top {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 7px 18px 9px;
+  }
+
+  .viewer-top .title {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .viewer-top .title h2 {
+    margin: 0;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+
+  .viewer-top .title p {
+    margin: 2px 0 0;
+    font-size: 9.5px;
+    color: rgba(255, 255, 255, 0.5);
+  }
+
+  .viewer-stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    padding: 6px 18px;
+  }
+
+  .viewer-photo {
+    width: 100%;
+    height: 442px;
+    border-radius: 28px;
+    overflow: hidden;
+    position: relative;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+  }
+
+  .viewer-photo .photo {
+    position: absolute;
+    inset: 0;
+  }
+
+  .viewer-photo .photo-label {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(6, 20, 15, 0.58);
+    backdrop-filter: blur(12px);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  .viewer-meta {
+    padding: 0 20px;
+  }
+
+  .viewer-meta h3 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+  }
+
+  .viewer-meta p {
+    margin: 0;
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.58);
+  }
+
+  .viewer-actions {
+    display: flex;
+    gap: 7px;
+    margin-top: 11px;
+  }
+
+  .viewer-actions .chip {
+    height: 30px;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+
+  .filmstrip {
+    display: flex;
+    gap: 8px;
+    padding: 12px 20px 18px;
+  }
+
+  .thumb {
+    width: 53px;
+    height: 53px;
+    border-radius: 14px;
+    border: 2px solid transparent;
+    flex: 0 0 auto;
+    opacity: 0.62;
+  }
+
+  .thumb.active {
+    border-color: #2fcb8a;
+    opacity: 1;
+    box-shadow: 0 0 0 3px rgba(47, 203, 138, 0.16);
+  }
+
+  /* ---------- Screen 4: Search ---------- */
+
+  .search-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 20px 8px;
+  }
+
+  .search-head h1 {
+    flex: 1;
+    margin: 0;
+    font-size: 25px;
+    letter-spacing: -0.045em;
+  }
+
+  .search-field {
+    margin: 0 20px;
+    height: 52px;
+    padding: 0 14px;
+    border-radius: 18px;
+    background: #fff;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 10px 24px rgba(16, 32, 26, 0.05);
+  }
+
+  .search-field .query {
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .caret {
+    width: 2px;
+    height: 18px;
+    border-radius: 2px;
+    background: var(--green);
+  }
+
+  .tabs {
+    display: flex;
+    gap: 6px;
+    padding: 13px 20px 8px;
+  }
+
+  .tab {
+    padding: 8px 12px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .tab.active {
+    background: var(--ink);
+    color: #fff;
+  }
+
+  .result-card {
+    margin: 3px 20px 9px;
+    padding: 13px;
+    border-radius: 22px;
+    background: #fff;
+    border: 1px solid var(--line);
+    box-shadow: 0 10px 26px rgba(16, 32, 26, 0.055);
+  }
+
+  .result-head {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+
+  .result-head .avatar {
+    width: 42px;
+    height: 42px;
+    font-size: 12px;
+  }
+
+  .result-head .name {
+    font-size: 12.5px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+
+  .result-head .meta {
+    margin-top: 2px;
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+
+  .result-body {
+    margin-top: 9px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  mark {
+    background: var(--mint);
+    color: var(--ink);
+    border-radius: 4px;
+    padding: 0 2px;
+  }
+
+  .result-list {
+    flex: 1;
+    padding: 0 20px;
+    overflow: hidden;
+  }
+
+  .result-row {
+    display: flex;
+    gap: 11px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .result-row .avatar {
+    width: 36px;
+    height: 36px;
+    font-size: 10px;
+  }
+
+  .result-row .content {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .result-row .top {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .result-row .chat {
+    font-size: 11.5px;
+    font-weight: 800;
+  }
+
+  .result-row .date {
+    font-size: 9px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .result-row .snippet {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .recent {
+    padding: 4px 20px 0;
+  }
+
+  .recent .label {
+    margin-bottom: 8px;
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    font-weight: 800;
+  }
+
+  .recent-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .recent-chip {
+    padding: 8px 11px;
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid var(--line);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  .search-foot {
+    margin-top: auto;
+    padding: 10px 20px 18px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+
+  /* ---------- Screen 5: Group profile ---------- */
+
+  .profile-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 20px 8px;
+  }
+
+  .profile-head h1 {
+    flex: 1;
+    margin: 0;
+    font-size: 14.5px;
+    letter-spacing: -0.02em;
+  }
+
+  .profile-hero {
+    margin: 2px 20px 0;
+    padding: 20px 18px 18px;
+    border-radius: 28px;
+    position: relative;
+    overflow: hidden;
+    color: #fff;
+    background: linear-gradient(135deg, #0e5c46 0%, #1f7a5f 54%, #2fcb8a 100%);
+    box-shadow: 0 18px 36px rgba(14, 92, 70, 0.18);
+  }
+
+  .profile-hero::after {
+    content: "";
+    position: absolute;
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+    right: -54px;
+    top: -70px;
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  .profile-hero .avatar {
+    width: 72px;
+    height: 72px;
+    margin: 0 auto;
+    font-size: 23px;
+    border: 3px solid rgba(255, 255, 255, 0.6);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
+  }
+
+  .profile-hero h2 {
+    margin: 10px 0 2px;
+    text-align: center;
+    font-size: 20px;
+    letter-spacing: -0.035em;
+  }
+
+  .profile-hero p {
+    margin: 0;
+    text-align: center;
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  .action-row {
+    display: flex;
+    justify-content: space-around;
+    padding: 15px 16px 2px;
+  }
+
+  .action {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    font-size: 9px;
+    color: var(--muted);
+    font-weight: 700;
+  }
+
+  .action .icon-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 15px;
+    background: #fff;
+  }
+
+  .about {
+    margin: 11px 20px 0;
+    padding: 13px 14px;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--line);
+  }
+
+  .about .label {
+    font-size: 8.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.13em;
+    color: var(--muted);
+    font-weight: 800;
+  }
+
+  .about p {
+    margin: 5px 0 0;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .media-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin: 11px 20px 0;
+  }
+
+  .media-tile {
+    aspect-ratio: 1;
+    border-radius: 14px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .media-tile .photo {
+    position: absolute;
+    inset: 0;
+  }
+
+  .media-tile.more {
+    background: rgba(14, 92, 70, 0.08);
+    display: grid;
+    place-items: center;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--green);
+  }
+
+  .members {
+    margin: 11px 20px 0;
+    padding: 11px 13px;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .member-stack {
+    display: flex;
+  }
+
+  .member-stack .avatar {
+    width: 29px;
+    height: 29px;
+    font-size: 8px;
+    margin-left: -8px;
+    border: 2px solid #fff;
+  }
+
+  .member-stack .avatar:first-child {
+    margin-left: 0;
+  }
+
+  .members .text {
+    flex: 1;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+
+  .toggles {
+    margin: 11px 20px 0;
+    padding: 2px 13px;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--line);
+  }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .toggle-row:last-child {
+    border-bottom: none;
+  }
+
+  .switch {
+    width: 34px;
+    height: 19px;
+    border-radius: 999px;
+    background: var(--mint);
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  .switch::after {
+    content: "";
+    position: absolute;
+    right: 2px;
+    top: 2px;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+
+  /* ---------- Screen 6: Link device ---------- */
+
+  .link-screen {
+    background:
+      radial-gradient(circle at 12% 8%, rgba(217, 242, 230, 0.95), transparent 34%),
+      radial-gradient(circle at 92% 16%, rgba(255, 225, 217, 0.9), transparent 30%),
+      var(--paper);
+  }
+
+  .link-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 24px;
+  }
+
+  .link-head .brand h1 {
+    font-size: 19px;
+  }
+
+  .link-head .help {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--green);
+  }
+
+  .hero-link {
+    padding: 10px 30px 0;
+    text-align: center;
+  }
+
+  .hero-link .logo {
+    width: 56px;
+    height: 56px;
+    margin: 0 auto 12px;
+    border-radius: 18px;
+  }
+
+  .hero-link .logo svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .hero-link h1 {
+    margin: 0;
+    font-size: 27px;
+    letter-spacing: -0.05em;
+    line-height: 1.02;
+  }
+
+  .hero-link p {
+    margin: 7px auto 0;
+    max-width: 280px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  .qr-card {
+    margin: 17px 34px 0;
+    padding: 16px;
+    border-radius: 28px;
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 18px 44px rgba(16, 32, 26, 0.09);
+    backdrop-filter: blur(12px);
+  }
+
+  .qr-wrap {
+    padding: 12px;
+    border-radius: 18px;
+    background: #fff;
+    display: grid;
+    place-items: center;
+  }
+
+  .qr-grid {
+    width: 190px;
+    height: 190px;
+    display: grid;
+    grid-template-columns: repeat(25, 1fr);
+    gap: 2px;
+  }
+
+  .qr-cell {
+    border-radius: 1px;
+    background: transparent;
+  }
+
+  .qr-cell.dark {
+    background: #0e5c46;
+  }
+
+  .qr-refresh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 9px;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--green);
+  }
+
+  .steps {
+    margin: 14px 30px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .step {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  .step .num {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--mint);
+    color: var(--green);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    font-weight: 800;
+    flex: 0 0 auto;
+  }
+
+  .security {
+    margin: 14px 30px 0;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgba(14, 92, 70, 0.065);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 9.5px;
+    color: var(--green);
+    font-weight: 600;
+  }
+
+  /* ---------- Screen 7: Diagnostics ---------- */
+
+  .diag-screen {
+    background: #0d1412;
+    color: #f4f7f5;
+  }
+
+  .diag-head {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 7px 20px 8px;
+  }
+
+  .diag-head h1 {
+    flex: 1;
+    margin: 0;
+    font-size: 17px;
+    letter-spacing: -0.025em;
+  }
+
+  .live-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(47, 203, 138, 0.12);
+    color: #7bf0c0;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #2fcb8a;
+    box-shadow: 0 0 0 4px rgba(47, 203, 138, 0.14);
+  }
+
+  .health-card {
+    margin: 2px 20px 0;
+    padding: 18px;
+    border-radius: 26px;
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(145deg, #0e5c46, #0a3e30);
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.28);
+  }
+
+  .health-card::after {
+    content: "";
+    position: absolute;
+    width: 190px;
+    height: 190px;
+    border-radius: 50%;
+    right: -70px;
+    top: -80px;
+    background: rgba(47, 203, 138, 0.18);
+  }
+
+  .health-card h2 {
+    margin: 0 0 4px;
+    font-size: 18px;
+    letter-spacing: -0.03em;
+  }
+
+  .health-card p {
+    margin: 0;
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.62);
+  }
+
+  .health-metrics {
+    display: flex;
+    gap: 22px;
+    margin-top: 15px;
+  }
+
+  .health-metric .value {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+
+  .health-metric .label {
+    margin-top: 2px;
+    font-size: 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.11em;
+    color: rgba(255, 255, 255, 0.52);
+    font-weight: 700;
+  }
+
+  .diag-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+    padding: 11px 20px 0;
+  }
+
+  .diag-card {
+    padding: 12px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .diag-card .label {
+    font-size: 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.11em;
+    color: rgba(255, 255, 255, 0.44);
+    font-weight: 700;
+  }
+
+  .diag-card .value {
+    margin-top: 4px;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+
+  .diag-card .sub {
+    margin-top: 2px;
+    font-size: 8.5px;
+    color: rgba(255, 255, 255, 0.42);
+  }
+
+  .timeline {
+    margin: 11px 20px 0;
+    padding: 13px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .timeline h3 {
+    margin: 0 0 9px;
+    font-size: 8.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.13em;
+    color: rgba(255, 255, 255, 0.44);
+  }
+
+  .tl-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .tl-row:last-child {
+    border-bottom: none;
+  }
+
+  .tl-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-top: 3px;
+    flex: 0 0 auto;
+  }
+
+  .tl-row .text {
+    flex: 1;
+    font-size: 10px;
+    line-height: 1.35;
+  }
+
+  .tl-row .time {
+    font-size: 8.5px;
+    color: rgba(255, 255, 255, 0.38);
+    white-space: nowrap;
+  }
+
+  .diag-actions {
+    display: flex;
+    gap: 8px;
+    padding: 11px 20px 0;
+  }
+
+  .diag-btn {
+    flex: 1;
+    height: 40px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #fff;
+  }
+
+  .diag-btn.primary {
+    background: #2fcb8a;
+    color: #06251b;
+    border-color: transparent;
+  }
+
+  .spacer { flex: 1; }
+</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.2-4.2"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2Z"/></symbol>
+      <symbol id="i-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="m15.5 10 6-3v10l-6-3"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4 20-7Z"/><path d="M22 2 11 13"/></symbol>
+      <symbol id="i-smile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.2 2 3.5 2 3.5-2 3.5-2"/><path d="M9 9h.01M15 9h.01"/></symbol>
+      <symbol id="i-attach" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11.6-8.8 8.8a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m20 6-11 11-5-5"/></symbol>
+      <symbol id="i-checks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 7-8 8-4-4"/><path d="m22 9-8 8-2-2"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.7 8.3A5 5 0 0 1 17 13v4l2 2H5l2-2v-4a5 5 0 0 1 5-5h1.7"/><path d="M10 19a2 2 0 0 0 4 0M3 3l18 18"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21h-4v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3v-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V3h4v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.1v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+      <symbol id="i-message" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.5 8.9 8.9 0 0 1-3.8-.9L3 21l1.9-5.2a8.9 8.9 0 0 1-.9-3.8A8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></symbol>
+      <symbol id="i-phone-call" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2Z"/></symbol>
+      <symbol id="i-community" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="3.5"/><circle cx="5" cy="9" r="2.5"/><circle cx="19" cy="9" r="2.5"/><path d="M5 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M2 21v-2a4 4 0 0 1 4-4M22 21v-2a4 4 0 0 0-4-4"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></symbol>
+      <symbol id="i-battery" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M22 10v4M6 10v4"/></symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-7 4 14 2-7h6"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="m9 6 9 6-9 6V6Z"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="i-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M15 15h2v2h-2zM19 15h2M15 19h2M19 19h2v2"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 17 5 5M14.5 3.5 20.5 9.5 17 13l-3 1-4 4-2-2 4-4 1-3 3.5-3.5Z"/></symbol>
+      <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z"/></symbol>
+      <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8 15.5a6 6 0 0 1 8 0M11 18.5a2 2 0 0 1 2 0"/><circle cx="12" cy="21" r=".8" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-signal" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="14" width="3" height="6" rx="1"/><rect x="8" y="11" width="3" height="9" rx="1"/><rect x="13" y="8" width="3" height="12" rx="1"/><rect x="18" y="5" width="3" height="15" rx="1"/></symbol>
+    </defs>
+  </svg>
+
+  <main class="gallery">
+    <header class="gallery-head">
+      <div>
+        <div class="eyebrow">Whats Vi · Product direction</div>
+        <h1>Calm, private,<br/>human messaging.</h1>
+      </div>
+      <p>A UI/UX exploration for the native Whats Vi client: warm surfaces, quiet green accents, expressive media, and a diagnostic layer that feels trustworthy rather than technical.</p>
+    </header>
+
+    <!-- 01 -->
+    <div class="item">
+      <div class="label"><strong>Chats overview</strong><span>01</span></div>
+      <div class="phone" id="screen-chats">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen">
+          <header class="home-head">
+            <div class="brand">
+              <div class="logo"><svg><use href="#i-message"/></svg></div>
+              <div>
+                <h1>Whats Vi</h1>
+                <p><span class="dot"></span>Connected · 2 devices</p>
+              </div>
+            </div>
+            <div class="avatar av-1">AV<span class="badge">3</span></div>
+          </header>
+
+          <div class="searchbar">
+            <svg class="icon-sm"><use href="#i-search"/></svg>
+            <span>Search messages, people…</span>
+            <svg class="icon-sm"><use href="#i-filter"/></svg>
+          </div>
+
+          <section class="stories">
+            <div class="story add">
+              <div class="story-ring"><div class="avatar"><svg class="icon-sm"><use href="#i-plus"/></svg></div></div>
+              <p>Your status</p>
+            </div>
+            <div class="story"><div class="story-ring"><div class="avatar av-2">MK</div></div><p>Maya</p></div>
+            <div class="story"><div class="story-ring"><div class="avatar av-3">RA</div></div><p>Ravi</p></div>
+            <div class="story"><div class="story-ring"><div class="avatar av-4">DC</div></div><p>Design crew</p></div>
+            <div class="story"><div class="story-ring"><div class="avatar av-5">SN</div></div><p>Sana</p></div>
+          </section>
+
+          <div class="chips">
+            <div class="chip active">All</div>
+            <div class="chip">Unread <span style="color:var(--coral)">4</span></div>
+            <div class="chip">Groups</div>
+            <div class="chip">Archived</div>
+          </div>
+
+          <div class="section-head"><span>Pinned</span><span>2</span></div>
+
+          <div class="chat-list">
+            <div class="chat-row pinned">
+              <div class="avatar av-4">DC</div>
+              <div class="chat-main">
+                <div class="chat-top"><div class="chat-name">Design crew</div><div class="chat-time">9:32</div></div>
+                <div class="chat-preview"><svg class="icon-xs" style="color:var(--green)"><use href="#i-pin"/></svg><strong>Maya:</strong>&nbsp;The new onboarding flow is live</div>
+              </div>
+              <div class="unread">2</div>
+            </div>
+
+            <div class="chat-row pinned">
+              <div class="avatar av-2">MK</div>
+              <div class="chat-main">
+                <div class="chat-top"><div class="chat-name">Maya Kapoor</div><div class="chat-time">9:18</div></div>
+                <div class="chat-preview"><svg class="icon-xs" style="color:var(--green)"><use href="#i-mic"/></svg>&nbsp;Voice note · 0:18</div>
+              </div>
+            </div>
+
+            <div class="section-head" style="padding-left:12px;padding-right:12px;margin-top:5px"><span>Recent</span><span>4 unread</span></div>
+
+            <div class="chat-row">
+              <div class="avatar av-3">RA</div>
+              <div class="chat-main">
+                <div class="chat-top"><div class="chat-name">Ravi Anand</div><div class="chat-time">8:56</div></div>
+                <div class="chat-preview"><div class="mini-thumb photo b"></div>&nbsp;Photo · 3</div>
+              </div>
+              <div class="unread">3</div>
+            </div>
+
+            <div class="chat-row">
+              <div class="avatar av-5">SN</div>
+              <div class="chat-main">
+                <div class="chat-top"><div class="chat-name">Sana Noor</div><div class="chat-time">8:41</div></div>
+                <div class="chat-preview"><svg class="icon-xs" style="color:var(--green)"><use href="#i-checks"/></svg>&nbsp;Perfect, sending it over now.</div>
+              </div>
+            </div>
+
+            <div class="chat-row">
+              <div class="avatar av-6">LT</div>
+              <div class="chat-main">
+                <div class="chat-top"><div class="chat-name">Launch team</div><div class="chat-time">Yesterday</div></div>
+                <div class="chat-preview"><svg class="icon-xs" style="color:var(--muted)"><use href="#i-mute"/></svg>&nbsp;Arjun: final copy is in the doc</div>
+              </div>
+            </div>
+
+            <div class="chat-row">
+              <div class="avatar av-7">AR</div>
+              <div class="chat-main">
+                <div class="chat-top"><div class="chat-name">Arjun Rao</div><div class="chat-time">Yesterday</div></div>
+                <div class="chat-preview"><svg class="icon-xs" style="color:var(--green)"><use href="#i-download"/></svg>&nbsp;Shared a document</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="fab"><svg class="icon-lg"><use href="#i-plus"/></svg></div>
+
+          <nav class="bottom-nav">
+            <div class="nav-item active"><div class="nav-icon"><svg class="icon"><use href="#i-message"/></svg></div><span>Chats</span><span class="nav-badge">4</span></div>
+            <div class="nav-item"><div class="nav-icon"><svg class="icon"><use href="#i-phone-call"/></svg></div><span>Calls</span></div>
+            <div class="nav-item"><div class="nav-icon"><svg class="icon"><use href="#i-community"/></svg></div><span>Community</span></div>
+            <div class="nav-item"><div class="nav-icon"><svg class="icon"><use href="#i-settings"/></svg></div><span>Settings</span></div>
+          </nav>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 02 -->
+    <div class="item">
+      <div class="label"><strong>Conversation</strong><span>02</span></div>
+      <div class="phone" id="screen-chat">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen">
+          <header class="chat-head">
+            <svg class="icon"><use href="#i-back"/></svg>
+            <div class="avatar av-4">DC</div>
+            <div>
+              <h2>Design crew</h2>
+              <p>12 members · 4 online</p>
+            </div>
+            <div class="head-actions">
+              <div class="icon-btn"><svg class="icon-sm"><use href="#i-video"/></svg></div>
+              <div class="icon-btn"><svg class="icon-sm"><use href="#i-phone"/></svg></div>
+              <div class="icon-btn"><svg class="icon-sm"><use href="#i-more"/></svg></div>
+            </div>
+          </header>
+
+          <div class="chat-scroll">
+            <div class="date-chip">Today</div>
+
+            <div class="msg-row">
+              <div class="bubble">
+                <div class="sender">Maya</div>
+                <p>Dropped the final onboarding pass. The motion feels much calmer now.</p>
+                <div class="time">9:24 <svg class="icon-xs" style="color:var(--green)"><use href="#i-checks"/></svg></div>
+              </div>
+            </div>
+
+            <div class="msg-row me">
+              <div class="media-bubble">
+                <div class="photo a"></div>
+                <div class="caption">First look at the new welcome screen</div>
+                <div class="reactions">
+                  <div class="reaction"><svg class="icon-xs" style="color:var(--coral)"><use href="#i-heart"/></svg>4</div>
+                  <div class="reaction">Looks great</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="msg-row">
+              <div class="bubble">
+                <div class="voice-bubble">
+                  <div class="play-btn"><svg class="icon-sm"><use href="#i-play"/></svg></div>
+                  <div class="wave">
+                    <i style="height:8px"></i><i style="height:16px"></i><i style="height:11px"></i><i style="height:22px"></i><i style="height:14px"></i><i style="height:19px"></i><i style="height:9px"></i><i style="height:24px"></i><i style="height:13px"></i><i style="height:17px"></i><i style="height:8px"></i><i style="height:20px"></i><i style="height:12px"></i><i style="height:15px"></i><i style="height:9px"></i><i style="height:18px"></i><i style="height:11px"></i><i style="height:7px"></i>
+                  </div>
+                  <div class="voice-time">0:18</div>
+                </div>
+                <div class="time">9:26</div>
+              </div>
+            </div>
+
+            <div class="msg-row">
+              <div class="bubble">
+                <div class="sender">Ravi</div>
+                <p>Can we keep the warm paper background? It makes the green feel less corporate.</p>
+                <div class="time">9:28</div>
+              </div>
+            </div>
+
+            <div class="msg-row me">
+              <div class="bubble">
+                <p>Agreed. I’ll pair it with the soft mint for outgoing bubbles and keep the coral for urgency only.</p>
+                <div class="time">9:30 <svg class="icon-xs" style="color:var(--green)"><use href="#i-checks"/></svg></div>
+              </div>
+            </div>
+
+            <div class="typing">
+              <div class="dots"><i></i><i></i><i></i></div>
+              <span>Maya is typing</span>
+            </div>
+          </div>
+
+          <div class="composer">
+            <div class="icon-btn" style="width:38px;height:38px;background:var(--mint);border-color:transparent;color:var(--green)"><svg class="icon-sm"><use href="#i-plus"/></svg></div>
+            <div class="field">Message</div>
+            <svg class="icon" style="color:var(--muted)"><use href="#i-smile"/></svg>
+            <svg class="icon" style="color:var(--muted)"><use href="#i-attach"/></svg>
+            <div class="send"><svg class="icon-sm"><use href="#i-send"/></svg></div>
+          </div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 03 -->
+    <div class="item">
+      <div class="label"><strong>Media viewer</strong><span>03</span></div>
+      <div class="phone dark" id="screen-viewer">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen viewer">
+          <header class="viewer-top">
+            <div class="icon-btn" style="background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.1);color:#fff"><svg class="icon-sm"><use href="#i-close"/></svg></div>
+            <div class="title">
+              <h2>Design crew</h2>
+              <p>Maya · Today, 9:24</p>
+            </div>
+            <div class="icon-btn" style="background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.1);color:#fff"><svg class="icon-sm"><use href="#i-download"/></svg></div>
+            <div class="icon-btn" style="background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.1);color:#fff"><svg class="icon-sm"><use href="#i-share"/></svg></div>
+            <div class="icon-btn" style="background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.1);color:#fff"><svg class="icon-sm"><use href="#i-more"/></svg></div>
+          </header>
+
+          <div class="viewer-stage">
+            <div class="viewer-photo">
+              <div class="photo c"></div>
+              <div class="photo-label">WELCOME FLOW · V3</div>
+            </div>
+          </div>
+
+          <div class="viewer-meta">
+            <h3>First look at the new welcome screen</h3>
+            <p>Saved to media · 2.4 MB · 1440 × 2560</p>
+            <div class="viewer-actions">
+              <div class="chip"><svg class="icon-xs"><use href="#i-heart"/></svg> 12</div>
+              <div class="chip"><svg class="icon-xs"><use href="#i-download"/></svg> Downloaded</div>
+              <div class="chip"><svg class="icon-xs"><use href="#i-shield"/></svg> Encrypted</div>
+            </div>
+          </div>
+
+          <div class="filmstrip">
+            <div class="thumb photo a"></div>
+            <div class="thumb photo b"></div>
+            <div class="thumb photo c active"></div>
+            <div class="thumb photo d"></div>
+            <div class="thumb photo e"></div>
+            <div class="thumb photo f"></div>
+          </div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 04 -->
+    <div class="item">
+      <div class="label"><strong>Search</strong><span>04</span></div>
+      <div class="phone" id="screen-search">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen">
+          <header class="search-head">
+            <svg class="icon"><use href="#i-back"/></svg>
+            <h1>Search</h1>
+            <div class="icon-btn"><svg class="icon-sm"><use href="#i-filter"/></svg></div>
+          </header>
+
+          <div class="search-field">
+            <svg class="icon-sm" style="color:var(--green)"><use href="#i-search"/></svg>
+            <div class="query">launch</div>
+            <div class="caret"></div>
+            <div style="flex:1"></div>
+            <div class="icon-btn" style="width:28px;height:28px;border:none;background:var(--paper-2)"><svg class="icon-xs"><use href="#i-close"/></svg></div>
+          </div>
+
+          <div class="tabs">
+            <div class="tab active">All</div>
+            <div class="tab">Chats</div>
+            <div class="tab">Messages</div>
+            <div class="tab">Media</div>
+          </div>
+
+          <div class="result-card">
+            <div class="result-head">
+              <div class="avatar av-6">LT</div>
+              <div style="flex:1">
+                <div class="name">Launch team</div>
+                <div class="meta">Group · 24 members</div>
+              </div>
+              <svg class="icon-sm" style="color:var(--muted)"><use href="#i-chevron-right"/></svg>
+            </div>
+            <div class="result-body">“Final <mark>launch</mark> copy is in the doc. Need one more pass on the pricing screen before tomorrow.”</div>
+          </div>
+
+          <div class="result-list">
+            <div class="result-row">
+              <div class="avatar av-2">MK</div>
+              <div class="content">
+                <div class="top"><div class="chat">Maya Kapoor</div><div class="date">9:18</div></div>
+                <div class="snippet">The <mark>launch</mark> timeline looks realistic now.</div>
+              </div>
+            </div>
+            <div class="result-row">
+              <div class="avatar av-4">DC</div>
+              <div class="content">
+                <div class="top"><div class="chat">Design crew</div><div class="date">Yesterday</div></div>
+                <div class="snippet">Ravi: Can we ship the <mark>launch</mark> motion by Friday?</div>
+              </div>
+            </div>
+            <div class="result-row">
+              <div class="avatar av-7">AR</div>
+              <div class="content">
+                <div class="top"><div class="chat">Arjun Rao</div><div class="date">Mon</div></div>
+                <div class="snippet">Shared a document: <mark>launch</mark>-checklist.pdf</div>
+              </div>
+            </div>
+            <div class="result-row">
+              <div class="avatar av-5">SN</div>
+              <div class="content">
+                <div class="top"><div class="chat">Sana Noor</div><div class="date">Mon</div></div>
+                <div class="snippet">Loved the <mark>launch</mark> teaser. The coral accent works.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="recent">
+            <div class="label">Recent searches</div>
+            <div class="recent-chips">
+              <div class="recent-chip">pricing</div>
+              <div class="recent-chip">onboarding</div>
+              <div class="recent-chip">Maya</div>
+              <div class="recent-chip">media</div>
+            </div>
+          </div>
+
+          <div class="search-foot">
+            <svg class="icon-xs"><use href="#i-lock"/></svg>
+            Search runs on your local cache. Nothing leaves this device.
+          </div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 05 -->
+    <div class="item">
+      <div class="label"><strong>Group profile</strong><span>05</span></div>
+      <div class="phone" id="screen-profile">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen">
+          <header class="profile-head">
+            <svg class="icon"><use href="#i-back"/></svg>
+            <h1>Group info</h1>
+            <div class="icon-btn"><svg class="icon-sm"><use href="#i-more"/></svg></div>
+          </header>
+
+          <section class="profile-hero">
+            <div class="avatar av-4">DC</div>
+            <h2>Design crew</h2>
+            <p>12 members · 4 online</p>
+          </section>
+
+          <div class="action-row">
+            <div class="action"><div class="icon-btn"><svg class="icon-sm"><use href="#i-mute"/></svg></div><span>Mute</span></div>
+            <div class="action"><div class="icon-btn"><svg class="icon-sm"><use href="#i-search"/></svg></div><span>Search</span></div>
+            <div class="action"><div class="icon-btn"><svg class="icon-sm"><use href="#i-image"/></svg></div><span>Media</span></div>
+            <div class="action"><div class="icon-btn"><svg class="icon-sm"><use href="#i-plus"/></svg></div><span>Add</span></div>
+          </div>
+
+          <div class="about">
+            <div class="label">About</div>
+            <p>Design, product, and launch notes. Keep it kind, keep it clear. Weekly critique on Thursdays.</p>
+          </div>
+
+          <div class="media-grid">
+            <div class="media-tile"><div class="photo a"></div></div>
+            <div class="media-tile"><div class="photo b"></div></div>
+            <div class="media-tile"><div class="photo c"></div></div>
+            <div class="media-tile"><div class="photo d"></div></div>
+            <div class="media-tile"><div class="photo e"></div></div>
+            <div class="media-tile more">+24</div>
+          </div>
+
+          <div class="members">
+            <div class="member-stack">
+              <div class="avatar av-2">MK</div>
+              <div class="avatar av-3">RA</div>
+              <div class="avatar av-5">SN</div>
+              <div class="avatar av-6">LT</div>
+            </div>
+            <div class="text">12 members</div>
+            <svg class="icon-sm" style="color:var(--muted)"><use href="#i-chevron-right"/></svg>
+          </div>
+
+          <div class="toggles">
+            <div class="toggle-row"><span>Mute notifications</span><div class="switch"></div></div>
+            <div class="toggle-row"><span>Archive chat</span><div class="switch" style="background:var(--paper-2)"></div></div>
+          </div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 06 -->
+    <div class="item">
+      <div class="label"><strong>Link device</strong><span>06</span></div>
+      <div class="phone" id="screen-link">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen link-screen">
+          <header class="link-head">
+            <div class="brand">
+              <div class="logo" style="width:34px;height:34px;border-radius:12px"><svg class="icon-sm"><use href="#i-message"/></svg></div>
+              <h1>Whats Vi</h1>
+            </div>
+            <div class="help">Need help?</div>
+          </header>
+
+          <section class="hero-link">
+            <div class="logo"><svg><use href="#i-qr"/></svg></div>
+            <h1>Link your phone</h1>
+            <p>Scan the code with WhatsApp on your phone to bring your chats into Whats Vi.</p>
+          </section>
+
+          <div class="qr-card">
+            <div class="qr-wrap"><div class="qr-grid" id="qr"></div></div>
+            <div class="qr-refresh"><svg class="icon-xs"><use href="#i-refresh"/></svg> Refresh code</div>
+          </div>
+
+          <div class="steps">
+            <div class="step"><div class="num">1</div><div>Open WhatsApp on your phone.</div></div>
+            <div class="step"><div class="num">2</div><div>Tap Menu or Settings and choose Linked devices.</div></div>
+            <div class="step"><div class="num">3</div><div>Tap Link a device, then point your phone at this screen.</div></div>
+          </div>
+
+          <div class="security"><svg class="icon-sm"><use href="#i-shield"/></svg> End-to-end encrypted. Your messages stay on your devices.</div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 07 -->
+    <div class="item">
+      <div class="label"><strong>Engine health</strong><span>07</span></div>
+      <div class="phone dark" id="screen-diagnostics">
+        <div class="statusbar">
+          <span>9:41</span>
+          <div class="icons"><svg class="icon-xs"><use href="#i-signal"/></svg><svg class="icon-xs"><use href="#i-wifi"/></svg><svg class="icon-xs"><use href="#i-battery"/></svg></div>
+        </div>
+        <div class="screen diag-screen">
+          <header class="diag-head">
+            <svg class="icon"><use href="#i-back"/></svg>
+            <h1>Engine health</h1>
+            <div class="live-pill"><span class="live-dot"></span>LIVE</div>
+          </header>
+
+          <section class="health-card">
+            <h2>WhatsApp Web is connected</h2>
+            <p>Session stable · synced 12 seconds ago</p>
+            <div class="health-metrics">
+              <div class="health-metric"><div class="value">4d 06h</div><div class="label">Uptime</div></div>
+              <div class="health-metric"><div class="value">128</div><div class="label">Chats</div></div>
+              <div class="health-metric"><div class="value">4.8k</div><div class="label">Messages</div></div>
+            </div>
+          </section>
+
+          <div class="diag-grid">
+            <div class="diag-card"><div class="label">Last sync</div><div class="value">12s</div><div class="sub">Snapshot complete</div></div>
+            <div class="diag-card"><div class="label">Battery</div><div class="value">Low</div><div class="sub">2.1% / hour</div></div>
+            <div class="diag-card"><div class="label">Memory</div><div class="value">84 MB</div><div class="sub">Engine process</div></div>
+            <div class="diag-card"><div class="label">Cache</div><div class="value">18 MB</div><div class="sub">Media + Room</div></div>
+          </div>
+
+          <div class="timeline">
+            <h3>Recent activity</h3>
+            <div class="tl-row"><span class="tl-dot" style="background:#2fcb8a"></span><div class="text">Store ready · bridge injected</div><div class="time">09:40</div></div>
+            <div class="tl-row"><span class="tl-dot" style="background:#4c8dff"></span><div class="text">Chat snapshot synced · 128 chats</div><div class="time">09:39</div></div>
+            <div class="tl-row"><span class="tl-dot" style="background:#f5b942"></span><div class="text">Image downloaded · Design crew</div><div class="time">09:37</div></div>
+            <div class="tl-row"><span class="tl-dot" style="background:#c8b6ff"></span><div class="text">Message received · Maya Kapoor</div><div class="time">09:36</div></div>
+          </div>
+
+          <div class="diag-actions">
+            <div class="diag-btn primary"><svg class="icon-xs"><use href="#i-refresh"/></svg> Sync now</div>
+            <div class="diag-btn"><svg class="icon-xs"><use href="#i-download"/></svg> Export logs</div>
+          </div>
+          <div class="home-bar"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var qr = document.getElementById('qr');
+      if (!qr) return;
+      var size = 25;
+      function inFinder(x, y, ox, oy) {
+        var dx = x - ox;
+        var dy = y - oy;
+        if (dx < 0 || dy < 0 || dx > 6 || dy > 6) return false;
+        if (dx === 0 || dy === 0 || dx === 6 || dy === 6) return true;
+        if (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4) return true;
+        return false;
+      }
+      for (var y = 0; y < size; y++) {
+        for (var x = 0; x < size; x++) {
+          var cell = document.createElement('div');
+          cell.className = 'qr-cell';
+          var dark = false;
+          if (inFinder(x, y, 0, 0) || inFinder(x, y, size - 7, 0) || inFinder(x, y, 0, size - 7)) {
+            dark = true;
+          } else if (!(x < 8 && y < 8) && !(x > size - 9 && y < 8) && !(x < 8 && y > size - 9)) {
+            dark = ((x * 13 + y * 7 + x * y * 3) % 11) < 5;
+          }
+          if (dark) cell.className += ' dark';
+          qr.appendChild(cell);
+        }
+      }
+    })();
+  </script>
+</body>
+</html>
