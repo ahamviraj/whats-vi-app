@@ -16,7 +16,9 @@ import android.os.Message
 import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
+import android.util.Base64
 import android.util.Log
+import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.core.app.NotificationCompat
 import com.ahamviraj.whatsapp.core.WaviConstants
@@ -32,6 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -49,6 +53,7 @@ class EngineService : Service() {
     private var lastQr: String? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val db by lazy { WaviDatabase.get(applicationContext) }
 
     @Volatile
@@ -80,6 +85,8 @@ class EngineService : Service() {
 
     private val notifiedMessageIds = LinkedHashSet<String>()
 
+    private val mediaTransfers = ConcurrentHashMap<String, MediaTransfer>()
+
     private val clients = CopyOnWriteArrayList<Messenger>()
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
@@ -109,6 +116,18 @@ class EngineService : Service() {
                             broadcastSendResult(chatId, false, "engine not ready", "")
                         !engine.sendText(chatId, text) ->
                             broadcastSendResult(chatId, false, "engine unavailable", "")
+                    }
+                }
+                EngineIpc.MSG_DOWNLOAD_MEDIA -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val messageId = msg.data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty()
+                    when {
+                        chatId.isBlank() || messageId.isBlank() ->
+                            broadcastMediaResult(messageId, false, error = "invalid media")
+                        !storeReady ->
+                            broadcastMediaResult(messageId, false, error = "engine not ready")
+                        !engine.downloadMedia(chatId, messageId) ->
+                            broadcastMediaResult(messageId, false, error = "engine unavailable")
                     }
                 }
                 EngineIpc.MSG_SET_UI_STATE -> {
@@ -199,7 +218,7 @@ class EngineService : Service() {
     }
 
     private fun onStoreEvent(json: String) {
-        serviceScope.launch {
+        serviceScope.launch(storeDispatcher) {
             try {
                 val obj = JSONObject(json)
                 val type = obj.optString("type")
@@ -255,6 +274,45 @@ class EngineService : Service() {
                                 if (ok) "" else " error=$error"
                         )
                         broadcastSendResult(chatId, ok, error, messageId)
+                    }
+                    "media-start" -> {
+                        val messageId = obj.optString("messageId")
+                        val size = obj.optLong("size")
+                        if (messageId.isNotBlank()) {
+                            if (size > MAX_MEDIA_BYTES) {
+                                broadcastMediaResult(
+                                    messageId,
+                                    false,
+                                    error = "Media too large"
+                                )
+                            } else {
+                                mediaTransfers[messageId] = MediaTransfer(
+                                    mimeType = obj.optString("mimeType"),
+                                    data = StringBuilder()
+                                )
+                            }
+                        }
+                    }
+                    "media-chunk" -> {
+                        val messageId = obj.optString("messageId")
+                        val chunk = obj.optString("data")
+                        mediaTransfers[messageId]?.data?.append(chunk)
+                    }
+                    "media-end" -> {
+                        val messageId = obj.optString("messageId")
+                        val transfer = mediaTransfers.remove(messageId)
+                        if (transfer != null) {
+                            finishMediaDownload(messageId, transfer)
+                        }
+                    }
+                    "media-error" -> {
+                        val messageId = obj.optString("messageId")
+                        mediaTransfers.remove(messageId)
+                        broadcastMediaResult(
+                            messageId,
+                            false,
+                            error = obj.optString("error").ifBlank { "Media download failed" }
+                        )
                     }
                     "error" -> {
                         lastError = obj.optString("error").take(MAX_ERROR_LENGTH)
@@ -322,6 +380,65 @@ class EngineService : Service() {
             }
         }
     }
+
+    private fun finishMediaDownload(messageId: String, transfer: MediaTransfer) {
+        try {
+            val bytes = Base64.decode(transfer.data.toString(), Base64.DEFAULT)
+            if (bytes.isEmpty()) {
+                Log.w(TAG, "Empty media id=$messageId")
+                broadcastMediaResult(messageId, false, error = "Media download failed")
+                return
+            }
+            if (bytes.size > MAX_MEDIA_BYTES) {
+                broadcastMediaResult(messageId, false, error = "Media too large")
+                return
+            }
+            val dir = File(cacheDir, MEDIA_CACHE_DIR).apply { mkdirs() }
+            val extension = MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(transfer.mimeType.substringBefore(';'))
+                ?: "bin"
+            val file = File(dir, "${safeFileName(messageId)}.$extension")
+            file.writeBytes(bytes)
+            Log.i(TAG, "Media saved id=$messageId bytes=${bytes.size}")
+            broadcastMediaResult(
+                messageId,
+                true,
+                path = file.absolutePath,
+                mimeType = transfer.mimeType
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to save media", t)
+            broadcastMediaResult(messageId, false, error = "Could not save media")
+        }
+    }
+
+    private fun broadcastMediaResult(
+        messageId: String,
+        ok: Boolean,
+        path: String = "",
+        mimeType: String = "",
+        error: String = ""
+    ) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_MEDIA_RESULT)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+                putBoolean(EngineIpc.KEY_OK, ok)
+                putString(EngineIpc.KEY_MEDIA_PATH, path)
+                putString(EngineIpc.KEY_MIME_TYPE, mimeType)
+                putString(EngineIpc.KEY_ERROR, error)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping media-result client: ${e.message}")
+            }
+        }
+    }
+
+    private fun safeFileName(messageId: String): String =
+        messageId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
 
     private suspend fun notifyMessageIfNeeded(message: MessageEntity) {
         if (message.fromMe) return
@@ -479,7 +596,15 @@ class EngineService : Service() {
             senderId = optString("senderId"),
             isForwarded = optBoolean("isForwarded"),
             ack = optInt("ack"),
-            updatedAt = now
+            updatedAt = now,
+            caption = optString("caption"),
+            thumbnail = optString("thumbnail"),
+            mimeType = optString("mimeType"),
+            mediaWidth = optInt("mediaWidth"),
+            mediaHeight = optInt("mediaHeight"),
+            mediaDuration = optInt("mediaDuration"),
+            fileName = optString("fileName"),
+            mediaSize = optLong("mediaSize")
         )
     }
 
@@ -613,8 +738,15 @@ class EngineService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = messenger.binder
 
+    private data class MediaTransfer(
+        val mimeType: String,
+        val data: StringBuilder
+    )
+
     private companion object {
         const val TAG = "EngineService"
+        const val MEDIA_CACHE_DIR = "media"
+        const val MAX_MEDIA_BYTES = 12L * 1024L * 1024L
 
         /**
          * Keeps the CPU awake so the page's timers and WebSocket keep-alive keep

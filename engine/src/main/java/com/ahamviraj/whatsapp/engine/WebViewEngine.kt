@@ -140,6 +140,19 @@ internal class WebViewEngine(
         return true
     }
 
+    /** Downloads and decrypts one media message through the page's own pipeline. */
+    fun downloadMedia(chatId: String, messageId: String): Boolean {
+        val wv = webView ?: return false
+        val chatArg = JSONObject.quote(chatId)
+        val messageArg = JSONObject.quote(messageId)
+        wv.evaluateJavascript(
+            "window.__WAVI_DOWNLOAD_MEDIA__ && " +
+                "window.__WAVI_DOWNLOAD_MEDIA__($chatArg, $messageArg)",
+            null
+        )
+        return true
+    }
+
     private fun create() {
         if (!started) return
         try {

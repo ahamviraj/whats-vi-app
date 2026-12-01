@@ -31,6 +31,45 @@ internal object StoreScript {
             return String(value);
           }
 
+          function isMediaType(type) {
+            return type === 'image' || type === 'video' || type === 'ptt' ||
+              type === 'audio' || type === 'document' || type === 'sticker' ||
+              type === 'gif' || type === 'ptv' || type === 'album';
+          }
+
+          function mediaContentInfo(msg) {
+            try {
+              return (msg.mediaObject && msg.mediaObject.contentInfo) ||
+                msg.mediaData || msg.__x_mediaData || {};
+            } catch (e) { return {}; }
+          }
+
+          function mediaPreview(msg, type) {
+            try {
+              var ci = mediaContentInfo(msg);
+              if (type === 'image') {
+                var body = str(msg.body);
+                if (body && body.charAt(0) === '/') { return body; }
+              }
+              if (typeof ci._preview === 'string' && ci._preview) { return ci._preview; }
+              if (typeof ci.preview === 'string' && ci.preview) { return ci.preview; }
+              var md = msg.mediaData || msg.__x_mediaData || {};
+              if (typeof md.preview === 'string' && md.preview) { return md.preview; }
+              if (typeof md._preview === 'string' && md._preview) { return md._preview; }
+            } catch (e) {}
+            return '';
+          }
+
+          function mediaCaption(msg, type) {
+            var caption = str(msg.caption);
+            if (caption) { return caption; }
+            if (type === 'document') {
+              var md = msg.mediaData || msg.__x_mediaData || {};
+              return str(msg.filename) || str(md.filename);
+            }
+            return '';
+          }
+
           function lastMessageOf(chat) {
             try {
               if (chat.lastMessage) { return chat.lastMessage; }
@@ -48,8 +87,10 @@ internal object StoreScript {
           function serializeChat(chat) {
             try {
               var last = lastMessageOf(chat);
-              var lastBody = last ? str(last.body) : '';
               var lastType = last ? (str(last.type) || 'message') : '';
+              var lastBody = last
+                ? (isMediaType(lastType) ? mediaCaption(last, lastType) : str(last.body))
+                : '';
               return {
                 id: str(chat.id),
                 name: str(chat.name) || str(chat.formattedTitle) ||
@@ -70,16 +111,28 @@ internal object StoreScript {
           function serializeMessage(msg, fallbackChatId) {
             try {
               var id = msg.id || {};
+              var type = str(msg.type) || 'unknown';
+              var md = msg.mediaData || msg.__x_mediaData || {};
+              var ci = mediaContentInfo(msg);
+              var caption = mediaCaption(msg, type);
               return {
                 id: str(id),
                 chatId: str(id.remote) || fallbackChatId || '',
                 fromMe: !!id.fromMe,
                 timestamp: msg.t || 0,
-                type: str(msg.type) || 'unknown',
-                body: str(msg.body),
+                type: type,
+                body: isMediaType(type) ? caption : str(msg.body),
                 senderId: str(msg.author) || str(msg.from),
                 isForwarded: !!msg.isForwarded,
-                ack: msg.ack || 0
+                ack: msg.ack || 0,
+                caption: caption,
+                thumbnail: mediaPreview(msg, type),
+                mimeType: str(msg.mimetype) || str(md.mimetype) || str(ci.mimetype),
+                mediaWidth: Number(msg.width || md.width || ci.width || 0),
+                mediaHeight: Number(msg.height || md.height || ci.height || 0),
+                mediaDuration: Number(msg.duration || md.duration || ci.duration || 0),
+                fileName: str(msg.filename) || str(md.filename) || str(ci.filename),
+                mediaSize: Number(msg.size || md.size || ci.size || 0)
               };
             } catch (e) { return null; }
           }
@@ -141,10 +194,149 @@ internal object StoreScript {
             return null;
           }
 
+          function findMessage(cols, chatId, messageId) {
+            var chat = findChat(cols, chatId);
+            if (!chat) { return null; }
+            try {
+              var msgs = chat.msgs;
+              var list = msgs && msgs.getModelsArray ? msgs.getModelsArray() : [];
+              for (var i = 0; i < list.length; i++) {
+                if (str(list[i].id) === messageId) { return list[i]; }
+              }
+            } catch (e) {}
+            return null;
+          }
+
           function sendErrorText(e) {
             if (!e) { return 'unknown error'; }
             if (e.message) { return String(e.message); }
             return String(e);
+          }
+
+          function mediaError(chatId, messageId, error) {
+            post({
+              type: 'media-error',
+              chatId: chatId,
+              messageId: messageId,
+              error: error || 'download failed'
+            });
+          }
+
+          function downloadMedia(chatId, messageId) {
+            var cols = window.__WAVI_COLS__;
+            if (!cols) {
+              mediaError(chatId, messageId, 'store not ready');
+              return;
+            }
+            var msg = findMessage(cols, chatId, messageId);
+            if (!msg) {
+              mediaError(chatId, messageId, 'message not found');
+              return;
+            }
+            var type = str(msg.type);
+            var mediaType = {
+              image: 'image',
+              video: 'video',
+              ptt: 'ptt',
+              audio: 'audio',
+              document: 'document',
+              sticker: 'sticker',
+              gif: 'gif',
+              ptv: 'ptv'
+            }[type];
+            if (!mediaType) {
+              mediaError(chatId, messageId, 'unsupported media');
+              return;
+            }
+            var ci = mediaContentInfo(msg);
+            var mime = str(msg.mimetype) || str(ci.mimetype);
+            if (!mime && type === 'image') { mime = 'image/jpeg'; }
+            mime = mime || 'application/octet-stream';
+            var qpl = null;
+            try {
+              qpl = window.require('WAWebStartMediaDownloadQpl')
+                .startMediaDownloadQpl({ entryPoint: 'WaviMedia' });
+            } catch (e) {
+              qpl = {
+                addAnnotations: function () {},
+                addPoint: function () {},
+                endSuccess: function () {},
+                endFailWithError: function () {}
+              };
+            }
+            var dm = null;
+            try {
+              dm = window.require('WAWebDownloadManager').downloadManager;
+            } catch (e) {}
+            if (!dm || typeof dm.downloadAndMaybeDecrypt !== 'function') {
+              mediaError(chatId, messageId, 'download API unavailable');
+              return;
+            }
+            post({
+              type: 'media-start',
+              chatId: chatId,
+              messageId: messageId,
+              mimeType: mime,
+              size: Number(msg.size || ci.size || 0)
+            });
+            try {
+              dm.downloadAndMaybeDecrypt({
+                directPath: str(msg.directPath) || str(ci.directPath),
+                encFilehash: str(msg.encFilehash) || str(ci.encFilehash),
+                filehash: str(msg.filehash) || str(ci.filehash),
+                mediaKey: str(msg.mediaKey) || str(ci.mediaKey),
+                mimetype: mime,
+                type: mediaType,
+                signal: new AbortController().signal,
+                userDownloadAttemptCount: 0,
+                downloadQpl: qpl
+              }).then(function (buffer) {
+                var size = buffer && (buffer.byteLength || buffer.size || 0);
+                if (!size) {
+                  mediaError(chatId, messageId, 'empty media');
+                  return;
+                }
+                var reader = new FileReader();
+                reader.onload = function () {
+                  var data = String(reader.result || '');
+                  var comma = data.indexOf(',');
+                  var base64 = comma >= 0 ? data.slice(comma + 1) : data;
+                  if (!base64) {
+                    mediaError(chatId, messageId, 'empty media');
+                    return;
+                  }
+                  var offset = 0;
+                  function next() {
+                    if (offset >= base64.length) {
+                      post({
+                        type: 'media-end',
+                        chatId: chatId,
+                        messageId: messageId
+                      });
+                      return;
+                    }
+                    var part = base64.slice(offset, offset + 65536);
+                    offset += part.length;
+                    post({
+                      type: 'media-chunk',
+                      chatId: chatId,
+                      messageId: messageId,
+                      data: part
+                    });
+                    setTimeout(next, 0);
+                  }
+                  next();
+                };
+                reader.onerror = function () {
+                  mediaError(chatId, messageId, 'encode failed');
+                };
+                reader.readAsDataURL(new Blob([buffer]));
+              }, function (e) {
+                mediaError(chatId, messageId, sendErrorText(e));
+              });
+            } catch (e) {
+              mediaError(chatId, messageId, sendErrorText(e));
+            }
           }
 
           function sendText(chatId, text) {
@@ -273,6 +465,14 @@ internal object StoreScript {
                 ok: false,
                 error: sendErrorText(e)
               });
+            }
+          };
+
+          window.__WAVI_DOWNLOAD_MEDIA__ = function (chatId, messageId) {
+            try {
+              downloadMedia(chatId, messageId);
+            } catch (e) {
+              mediaError(chatId, messageId, sendErrorText(e));
             }
           };
 

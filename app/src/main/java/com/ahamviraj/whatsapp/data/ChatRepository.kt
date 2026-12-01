@@ -116,7 +116,15 @@ class ChatRepository(context: Context) {
         senderId = getString(getColumnIndexOrThrow("senderId")),
         isForwarded = getInt(getColumnIndexOrThrow("isForwarded")) != 0,
         ack = getInt(getColumnIndexOrThrow("ack")),
-        updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
+        updatedAt = getLong(getColumnIndexOrThrow("updatedAt")),
+        caption = getString(getColumnIndexOrThrow("caption")),
+        thumbnail = getString(getColumnIndexOrThrow("thumbnail")),
+        mimeType = getString(getColumnIndexOrThrow("mimeType")),
+        mediaWidth = getInt(getColumnIndexOrThrow("mediaWidth")),
+        mediaHeight = getInt(getColumnIndexOrThrow("mediaHeight")),
+        mediaDuration = getInt(getColumnIndexOrThrow("mediaDuration")),
+        fileName = getString(getColumnIndexOrThrow("fileName")),
+        mediaSize = getLong(getColumnIndexOrThrow("mediaSize"))
     )
 
     private fun Cursor.toSearchResult(): SearchResult = SearchResult(

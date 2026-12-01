@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
                     engineState = engineState,
                     chatRepository = chatRepository,
                     sendResults = engineClient.sendResults,
+                    mediaResults = engineClient.mediaResults,
                     notificationsAllowed = notificationsAllowed.value,
                     openChatId = openChatId.value,
                     onOpenChatConsumed = { openChatId.value = null },
@@ -61,7 +62,8 @@ class MainActivity : ComponentActivity() {
                     onStopEngine = ::stopEngine,
                     onSyncNow = ::syncNow,
                     onSyncChat = ::syncChat,
-                    onSendText = engineClient::sendText
+                    onSendText = engineClient::sendText,
+                    onDownloadMedia = engineClient::downloadMedia
                 )
             }
         }

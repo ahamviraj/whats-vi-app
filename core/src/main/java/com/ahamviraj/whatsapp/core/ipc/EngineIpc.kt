@@ -14,11 +14,13 @@ object EngineIpc {
     const val MSG_SYNC_CHAT = 6
     const val MSG_SEND_TEXT = 7
     const val MSG_SET_UI_STATE = 8
+    const val MSG_DOWNLOAD_MEDIA = 9
 
     const val MSG_STATE = 10
     const val MSG_QR = 11
     const val MSG_STATS = 12
     const val MSG_SEND_RESULT = 13
+    const val MSG_MEDIA_RESULT = 14
 
     const val KEY_STATE = "state"
     const val KEY_QR = "qr"
@@ -36,6 +38,8 @@ object EngineIpc {
     const val KEY_LAST_EVENT_AT = "lastEventAt"
     const val KEY_LAST_ERROR = "lastError"
     const val KEY_ENGINE_PID = "enginePid"
+    const val KEY_MEDIA_PATH = "mediaPath"
+    const val KEY_MIME_TYPE = "mimeType"
 }
 
 /**
@@ -46,6 +50,18 @@ data class SendResult(
     val ok: Boolean,
     val error: String = "",
     val messageId: String = ""
+)
+
+/**
+ * Outcome of one media download. [path] points into the shared app cache and is
+ * only set when the engine successfully decrypted and stored the media.
+ */
+data class MediaResult(
+    val messageId: String,
+    val ok: Boolean,
+    val path: String = "",
+    val mimeType: String = "",
+    val error: String = ""
 )
 
 /**

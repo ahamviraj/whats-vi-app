@@ -1,8 +1,11 @@
 package com.ahamviraj.whatsapp.ui
 
+import android.graphics.BitmapFactory
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.util.Base64
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,18 +51,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
 import com.ahamviraj.whatsapp.core.db.SearchResultKind
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
 import kotlinx.coroutines.CancellationException
@@ -75,6 +85,7 @@ fun WhatsViApp(
     engineState: EngineUiState,
     chatRepository: ChatRepository,
     sendResults: SharedFlow<SendResult>,
+    mediaResults: SharedFlow<MediaResult>,
     notificationsAllowed: Boolean,
     openChatId: String?,
     onOpenChatConsumed: () -> Unit,
@@ -84,7 +95,8 @@ fun WhatsViApp(
     onStopEngine: () -> Unit,
     onSyncNow: () -> Unit,
     onSyncChat: (String) -> Unit,
-    onSendText: (String, String) -> Boolean
+    onSendText: (String, String) -> Boolean,
+    onDownloadMedia: (String, String) -> Boolean
 ) {
     var selectedChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
@@ -165,8 +177,10 @@ fun WhatsViApp(
                     chat = selectedChat,
                     repository = chatRepository,
                     sendResults = sendResults,
+                    mediaResults = mediaResults,
                     onSyncChat = onSyncChat,
-                    onSendText = onSendText
+                    onSendText = onSendText,
+                    onDownloadMedia = onDownloadMedia
                 )
                 selectedChatId != null -> OpeningChatScreen(
                     chatId = selectedChatId.orEmpty(),
@@ -691,8 +705,10 @@ private fun ConversationScreen(
     chat: ChatEntity,
     repository: ChatRepository,
     sendResults: SharedFlow<SendResult>,
+    mediaResults: SharedFlow<MediaResult>,
     onSyncChat: (String) -> Unit,
-    onSendText: (String, String) -> Boolean
+    onSendText: (String, String) -> Boolean,
+    onDownloadMedia: (String, String) -> Boolean
 ) {
     val messages by remember(chat.id) {
         repository.observeMessages(chat.id)
@@ -701,9 +717,40 @@ private fun ConversationScreen(
     var draft by rememberSaveable(chat.id) { mutableStateOf("") }
     var sending by remember(chat.id) { mutableStateOf(false) }
     var sendError by remember(chat.id) { mutableStateOf<String?>(null) }
+    var mediaPaths by remember(chat.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var mediaErrors by remember(chat.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var downloadingMedia by remember(chat.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var viewerPath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(chat.id) {
         onSyncChat(chat.id)
+    }
+    LaunchedEffect(chat.id, mediaResults) {
+        mediaResults.collect { result ->
+            if (result.messageId.isBlank()) return@collect
+            downloadingMedia = downloadingMedia - result.messageId
+            if (result.ok && result.path.isNotBlank()) {
+                mediaPaths = mediaPaths + (result.messageId to result.path)
+                mediaErrors = mediaErrors - result.messageId
+                if (result.mimeType.startsWith("image/")) {
+                    viewerPath = result.path
+                }
+            } else {
+                mediaErrors = mediaErrors + (
+                    result.messageId to result.error.ifBlank { "Download failed" }
+                    )
+            }
+        }
+    }
+    val requestDownload: (MessageEntity) -> Unit = { message ->
+        if (!downloadingMedia.contains(message.id) && !mediaPaths.containsKey(message.id)) {
+            downloadingMedia = downloadingMedia + message.id
+            mediaErrors = mediaErrors - message.id
+            if (!onDownloadMedia(chat.id, message.id)) {
+                downloadingMedia = downloadingMedia - message.id
+                mediaErrors = mediaErrors + (message.id to "Engine is not connected")
+            }
+        }
     }
     LaunchedEffect(chat.id, sendResults) {
         sendResults.collect { result ->
@@ -760,7 +807,14 @@ private fun ConversationScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(messages, key = { it.id }) { message ->
-                        MessageBubble(message)
+                        MessageBubble(
+                            message = message,
+                            mediaPath = mediaPaths[message.id],
+                            downloading = downloadingMedia.contains(message.id),
+                            mediaError = mediaErrors[message.id],
+                            onOpenMedia = { viewerPath = it },
+                            onDownload = { requestDownload(message) }
+                        )
                     }
                 }
             }
@@ -808,10 +862,58 @@ private fun ConversationScreen(
             }
         }
     }
+
+    viewerPath?.let { path ->
+        MediaViewerDialog(path = path, onDismiss = { viewerPath = null })
+    }
 }
 
 @Composable
-private fun MessageBubble(message: MessageEntity) {
+private fun MessageBubble(
+    message: MessageEntity,
+    mediaPath: String?,
+    downloading: Boolean,
+    mediaError: String?,
+    onOpenMedia: (String) -> Unit,
+    onDownload: () -> Unit
+) {
+    val isMedia = isMediaMessage(message.type)
+    val thumbnail by produceState<ImageBitmap?>(
+        initialValue = null,
+        message.id,
+        message.thumbnail
+    ) {
+        value = if (message.thumbnail.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) { decodeBase64Bitmap(message.thumbnail) }
+        }
+    }
+    val fullImage by produceState<ImageBitmap?>(initialValue = null, mediaPath) {
+        value = mediaPath?.takeIf { it.isNotBlank() }?.let { path ->
+            withContext(Dispatchers.Default) { decodeFileBitmap(path) }
+        }
+    }
+    val image = fullImage ?: thumbnail
+    val canOpenImage = mediaPath != null && isImageMessage(message.type)
+    val canDownloadImage = isDownloadableImage(message.type)
+    val mediaAspect = if (message.mediaWidth > 0 && message.mediaHeight > 0) {
+        message.mediaWidth.toFloat() / message.mediaHeight
+    } else {
+        1f
+    }
+    val maxWidth = if (message.type == "sticker") 160f else 240f
+    val maxHeight = if (message.type == "sticker") 160f else 320f
+    val imageWidth: Dp
+    val imageHeight: Dp
+    if (mediaAspect >= 1f) {
+        imageWidth = maxWidth.dp
+        imageHeight = (maxWidth / mediaAspect).coerceAtMost(maxHeight).dp
+    } else {
+        imageHeight = maxHeight.dp
+        imageWidth = (maxHeight * mediaAspect).coerceAtMost(maxWidth).dp
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start
@@ -830,10 +932,91 @@ private fun MessageBubble(message: MessageEntity) {
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .widthIn(max = 300.dp)
             ) {
-                Text(
-                    text = message.body.ifBlank { typeLabel(message.type) },
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                when {
+                    image != null -> {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    enabled = canOpenImage ||
+                                        (canDownloadImage && !downloading)
+                                ) {
+                                    if (canOpenImage) {
+                                        onOpenMedia(mediaPath.orEmpty())
+                                    } else {
+                                        onDownload()
+                                    }
+                                }
+                        ) {
+                            Image(
+                                bitmap = image,
+                                contentDescription = mediaLabel(message.type),
+                                modifier = Modifier
+                                    .width(imageWidth)
+                                    .height(imageHeight),
+                                contentScale = ContentScale.Fit
+                            )
+                            if (isVideoLike(message.type)) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("▶", color = Color.White)
+                                    }
+                                }
+                            }
+                            if (downloading) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Downloading…",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(
+                                            horizontal = 6.dp,
+                                            vertical = 2.dp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    isMedia -> MediaPlaceholder(
+                        message = message,
+                        downloading = downloading,
+                        canDownload = canDownloadImage,
+                        onDownload = onDownload
+                    )
+                    else -> Text(
+                        text = messageBody(message),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                val caption = message.body.trim()
+                if (isMedia && caption.isNotBlank() && !caption.startsWith("/9j/")) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = caption,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                mediaError?.let { error ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = messageTime(message.timestamp, message.ack),
@@ -843,6 +1026,160 @@ private fun MessageBubble(message: MessageEntity) {
             }
         }
     }
+}
+
+@Composable
+private fun MediaPlaceholder(
+    message: MessageEntity,
+    downloading: Boolean,
+    canDownload: Boolean,
+    onDownload: () -> Unit
+) {
+    val details = buildList {
+        if (message.mediaDuration > 0) add(formatDuration(message.mediaDuration))
+        if (message.fileName.isNotBlank()) add(message.fileName)
+        if (message.mediaSize > 0) add(formatFileSize(message.mediaSize))
+    }.joinToString(" · ")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(enabled = canDownload && !downloading, onClick = onDownload)
+            .padding(12.dp)
+    ) {
+        Text(
+            text = mediaLabel(message.type),
+            style = MaterialTheme.typography.titleSmall
+        )
+        if (details.isNotBlank()) {
+            Text(
+                text = details,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        when {
+            downloading -> Text(
+                text = "Downloading…",
+                style = MaterialTheme.typography.labelSmall
+            )
+            canDownload -> Text(
+                text = "Tap to download",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaViewerDialog(path: String, onDismiss: () -> Unit) {
+    var loaded by remember(path) { mutableStateOf(false) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, path) {
+        value = withContext(Dispatchers.Default) { decodeFileBitmap(path) }
+        loaded = true
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onDismiss),
+            color = Color.Black
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val image = bitmap
+                when {
+                    image != null -> Image(
+                        bitmap = image,
+                        contentDescription = "Media",
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = ContentScale.Fit
+                    )
+                    loaded -> Text("Could not load media", color = Color.White)
+                    else -> Text("Loading media…", color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+private fun isMediaMessage(type: String): Boolean = when (type) {
+    "image", "video", "ptt", "audio", "document", "sticker", "gif", "ptv", "album" -> true
+    else -> false
+}
+
+private fun isImageMessage(type: String): Boolean = when (type) {
+    "image", "sticker", "gif" -> true
+    else -> false
+}
+
+private fun isDownloadableImage(type: String): Boolean = isImageMessage(type)
+
+private fun isVideoLike(type: String): Boolean = type == "video" || type == "ptv" || type == "gif"
+
+private fun messageBody(message: MessageEntity): String {
+    val body = message.body
+    if (body.isBlank()) return typeLabel(message.type)
+    if (isMediaMessage(message.type) && body.startsWith("/9j/")) {
+        return typeLabel(message.type)
+    }
+    return body
+}
+
+private fun mediaLabel(type: String): String = when (type) {
+    "image" -> "Photo"
+    "video" -> "Video"
+    "ptt" -> "Voice message"
+    "audio" -> "Audio"
+    "document" -> "Document"
+    "sticker" -> "Sticker"
+    "gif" -> "GIF"
+    "ptv" -> "Video message"
+    "album" -> "Album"
+    else -> typeLabel(type)
+}
+
+private fun decodeBase64Bitmap(raw: String): ImageBitmap? = try {
+    val bytes = Base64.decode(raw, Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+} catch (_: Throwable) {
+    null
+}
+
+private fun decodeFileBitmap(path: String): ImageBitmap? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > MAX_IMAGE_DIMENSION ||
+        bounds.outHeight / sample > MAX_IMAGE_DIMENSION
+    ) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeFile(path, options)?.asImageBitmap()
+} catch (_: Throwable) {
+    null
+}
+
+private fun formatDuration(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    return "%d:%02d".format(safe / 60, safe % 60)
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "%.1f KB".format(kb)
+    return "%.1f MB".format(kb / 1024.0)
 }
 
 @Composable
@@ -902,6 +1239,9 @@ private fun typeLabel(type: String): String = when (type) {
     "audio" -> "[Audio]"
     "document" -> "[Document]"
     "sticker" -> "[Sticker]"
+    "gif" -> "[GIF]"
+    "ptv" -> "[Video message]"
+    "album" -> "[Album]"
     "location" -> "[Location]"
     "vcard" -> "[Contact]"
     "call_log" -> "[Call]"
@@ -933,3 +1273,4 @@ private fun statusLabel(state: String, hasQr: Boolean, linked: Boolean): String 
 
 private const val QR_SIZE_PX = 768
 private const val SEND_TIMEOUT_MS = 15_000L
+private const val MAX_IMAGE_DIMENSION = 1600

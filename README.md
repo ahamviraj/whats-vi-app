@@ -47,7 +47,8 @@ by an isolated engine process.
 | Notifications | Done |
 | Diagnostics screen | Done |
 | Chat and message search | Done |
-| Media download / upload | Planned |
+| Image thumbnails and full-image download | Done |
+| Media upload | Planned |
 
 ## Architecture
 
@@ -121,6 +122,12 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
 - Search is served by a `search` ContentProvider path over the local Room cache. Chat-name
   matches and message-body matches are returned together, with chat matches first, using
   case-insensitive `instr` matching and a default limit of 50 results.
+- Image bubbles use the JPEG thumbnail embedded in the WhatsApp message and can download the
+  full image on demand through WhatsApp Web's `WAWebDownloadManager.downloadAndMaybeDecrypt`
+  pipeline. Downloads are capped at 12 MB and cached in the engine process; only the file
+  path crosses IPC.
+- Store events are processed serially so multi-part media transfers cannot be reordered
+  between `media-start`, `media-chunk`, and `media-end`.
 - QR payloads are rendered natively with ZXing and are never logged. Only the payload
   length is written to logcat.
 - No analytics, telemetry, or remote logging is included.
@@ -135,7 +142,8 @@ observes those URIs with a `ContentObserver` and re-queries only when data chang
 - [x] **M4b** - Text send + delivery/read acknowledgement updates
 - [x] **M5** - Notifications, diagnostics
 - [x] **M6a** - Search across chats and messages
-- [ ] **M6b** - Media, richer message rendering
+- [ ] **M6b** - Media, richer message rendering (image thumbnails/downloads done;
+  video, audio, and document playback/download still pending)
 
 ## Tech stack
 
@@ -240,7 +248,10 @@ Key files:
   in the native UI yet.
 - WhatsApp Web's internal module names can change at any time; the Store bridge is
   best-effort and may need updates after a WhatsApp Web release.
-- Message rendering is text-first. Media is represented by type labels for now.
+- Media rendering is image-first: image bubbles show thumbnails, captions, and full-image
+  download/view. Video, audio, voice, and document messages still render as type placeholders
+  and cannot be downloaded yet.
+- Image downloads depend on WhatsApp Web's internal download manager and are capped at 12 MB.
 - Search covers the local cache only (chat snapshots and the latest 200 messages per
   conversation); media content is not indexed.
 - Background survival depends on Android's foreground-service and battery policies.
@@ -254,7 +265,8 @@ Key files:
 - [x] Text send with delivery status
 - [x] Notifications for new messages
 - [x] Diagnostics and engine health screen
-- [ ] Media thumbnails and download support
+- [x] Image thumbnails and full-image download
+- [ ] Video, audio, voice, and document media
 - [x] Search across chats and messages
 - [ ] Better group message attribution
 - [ ] Battery and wake-lock settings

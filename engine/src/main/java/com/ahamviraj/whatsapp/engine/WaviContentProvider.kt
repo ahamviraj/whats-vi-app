@@ -125,7 +125,15 @@ class WaviContentProvider : ContentProvider() {
                         message.senderId,
                         if (message.isForwarded) 1 else 0,
                         message.ack,
-                        message.updatedAt
+                        message.updatedAt,
+                        message.caption,
+                        message.thumbnail,
+                        message.mimeType,
+                        message.mediaWidth,
+                        message.mediaHeight,
+                        message.mediaDuration,
+                        message.fileName,
+                        message.mediaSize
                     )
                 )
             }
@@ -226,7 +234,15 @@ class WaviContentProvider : ContentProvider() {
             "senderId",
             "isForwarded",
             "ack",
-            "updatedAt"
+            "updatedAt",
+            "caption",
+            "thumbnail",
+            "mimeType",
+            "mediaWidth",
+            "mediaHeight",
+            "mediaDuration",
+            "fileName",
+            "mediaSize"
         )
 
         private val SEARCH_COLUMNS = arrayOf(

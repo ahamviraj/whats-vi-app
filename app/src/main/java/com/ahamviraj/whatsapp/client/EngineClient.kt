@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.engine.EngineService
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -39,6 +40,9 @@ class EngineClient(context: Context) {
 
     private val _sendResults = MutableSharedFlow<SendResult>(extraBufferCapacity = 8)
     val sendResults: SharedFlow<SendResult> = _sendResults.asSharedFlow()
+
+    private val _mediaResults = MutableSharedFlow<MediaResult>(extraBufferCapacity = 8)
+    val mediaResults: SharedFlow<MediaResult> = _mediaResults.asSharedFlow()
 
     private var serviceMessenger: Messenger? = null
     private var bound = false
@@ -103,6 +107,18 @@ class EngineClient(context: Context) {
                             ok = data.getBoolean(EngineIpc.KEY_OK),
                             error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
                             messageId = data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty()
+                        )
+                    )
+                }
+                EngineIpc.MSG_MEDIA_RESULT -> {
+                    val data = msg.data
+                    _mediaResults.tryEmit(
+                        MediaResult(
+                            messageId = data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty(),
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
+                            path = data.getString(EngineIpc.KEY_MEDIA_PATH).orEmpty(),
+                            mimeType = data.getString(EngineIpc.KEY_MIME_TYPE).orEmpty(),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty()
                         )
                     )
                 }
@@ -201,6 +217,22 @@ class EngineClient(context: Context) {
             messenger.send(msg)
         } catch (e: RemoteException) {
             Log.w(TAG, "Chat sync failed", e)
+        }
+    }
+
+    fun downloadMedia(chatId: String, messageId: String): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val msg = Message.obtain(null, EngineIpc.MSG_DOWNLOAD_MEDIA)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+        }
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Media download failed", e)
+            false
         }
     }
 
