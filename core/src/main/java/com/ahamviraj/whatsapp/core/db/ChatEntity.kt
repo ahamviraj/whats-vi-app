@@ -1,5 +1,6 @@
 package com.ahamviraj.whatsapp.core.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -15,5 +16,8 @@ data class ChatEntity(
     val lastMessageText: String,
     val lastMessageTimestamp: Long,
     val lastMessageFromMe: Boolean,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val avatarUrl: String = "",
+    @ColumnInfo(defaultValue = "''") val phoneNumber: String = "",
+    @ColumnInfo(defaultValue = "''") val about: String = ""
 )

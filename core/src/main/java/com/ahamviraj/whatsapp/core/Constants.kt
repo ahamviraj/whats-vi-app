@@ -20,7 +20,21 @@ object WaviConstants {
     const val MESSAGES_NOTIFICATION_GROUP = "messages"
     const val MESSAGES_NOTIFICATION_ID_BASE = 2000
 
+    const val CALLS_NOTIFICATION_CHANNEL = "calls"
+    const val CALLS_NOTIFICATION_ID = 3001
+
     const val EXTRA_OPEN_CHAT_ID = "com.ahamviraj.whatsapp.extra.OPEN_CHAT_ID"
+    const val EXTRA_CALL_ACTION = "com.ahamviraj.whatsapp.extra.CALL_ACTION"
+    const val EXTRA_CALL_ID = "com.ahamviraj.whatsapp.extra.CALL_ID"
+    const val EXTRA_CALL_CHAT_ID = "com.ahamviraj.whatsapp.extra.CALL_CHAT_ID"
+    const val EXTRA_CALL_PEER_NAME = "com.ahamviraj.whatsapp.extra.CALL_PEER_NAME"
+    const val EXTRA_CALL_VIDEO = "com.ahamviraj.whatsapp.extra.CALL_VIDEO"
+
+    const val CALL_ACTION_OPEN = "open"
+    const val CALL_ACTION_START = "start"
+    const val CALL_ACTION_ACCEPT = "accept"
+    const val CALL_ACTION_REJECT = "reject"
+    const val CALL_ACTION_END = "end"
 
     const val BRIDGE_NAME = "WaviBridge"
 }
