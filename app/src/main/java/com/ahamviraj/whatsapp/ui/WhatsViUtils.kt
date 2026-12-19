@@ -32,6 +32,7 @@ internal const val STATUS_BROADCAST_CHAT_ID = "status@broadcast"
 internal data class StatusItem(
     val id: String,
     val chatId: String,
+    val senderId: String,
     val type: String,
     val text: String,
     val preview: String,
@@ -54,6 +55,7 @@ internal fun parseStatusItems(json: String): List<StatusItem> = try {
                 StatusItem(
                     id = item.optString("id"),
                     chatId = item.optString("chatId").ifBlank { STATUS_BROADCAST_CHAT_ID },
+                    senderId = item.optString("senderId"),
                     type = item.optString("type", "chat"),
                     text = item.optString("text"),
                     preview = item.optString("preview"),

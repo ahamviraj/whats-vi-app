@@ -1,6 +1,9 @@
 package com.ahamviraj.whatsapp.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
@@ -62,6 +65,7 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
@@ -127,6 +131,7 @@ import com.ahamviraj.whatsapp.ui.theme.Mint
 import com.ahamviraj.whatsapp.ui.theme.Muted
 import com.ahamviraj.whatsapp.ui.theme.Paper
 import com.ahamviraj.whatsapp.ui.theme.PaperDeep
+import com.ahamviraj.whatsapp.ui.theme.Sky
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -723,6 +728,28 @@ internal fun ConversationScreen(
                             actionError = "Engine is not connected"
                         }
                     },
+                    onCopy = {
+                        val copyText = messageCopyableText(selected)
+                        actionMessage = null
+                        if (copyText == null) {
+                            actionNotice = null
+                            actionError = "Nothing to copy"
+                        } else {
+                            try {
+                                val clipboard = context.getSystemService(
+                                    Context.CLIPBOARD_SERVICE
+                                ) as? ClipboardManager
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("Whats Vi message", copyText)
+                                )
+                                actionError = null
+                                actionNotice = "Copied to clipboard"
+                            } catch (_: Throwable) {
+                                actionNotice = null
+                                actionError = "Could not copy message"
+                            }
+                        }
+                    },
                     onForward = {
                         actionMessage = null
                         forwardingMessage = selected
@@ -1019,6 +1046,16 @@ internal fun ConversationScreen(
 
 private val QuickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
+private fun messageCopyableText(message: MessageEntity): String? {
+    val raw = message.body.trim()
+    if (raw.isNotEmpty() && !raw.startsWith("/9j/") && !raw.startsWith("data:image/")) {
+        return raw
+    }
+    val caption = message.caption.trim()
+    if (caption.isNotEmpty()) return caption
+    return null
+}
+
 @Composable
 private fun ReplyPreview(
     message: MessageEntity,
@@ -1092,10 +1129,12 @@ private fun MessageActionsSheet(
     message: MessageEntity,
     onReply: () -> Unit,
     onReact: (String) -> Unit,
+    onCopy: () -> Unit,
     onForward: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val canCopy = messageCopyableText(message) != null
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1185,6 +1224,14 @@ private fun MessageActionsSheet(
                     color = Green,
                     onClick = onReply
                 )
+                if (canCopy) {
+                    AttachmentChoice(
+                        icon = Icons.Rounded.ContentCopy,
+                        label = "Copy",
+                        color = Sky,
+                        onClick = onCopy
+                    )
+                }
                 AttachmentChoice(
                     icon = Icons.Rounded.Share,
                     label = "Forward",
@@ -1723,7 +1770,7 @@ private fun MessageBubble(
                         onDownload = onDownload,
                         onLongPress = onLongPress
                     )
-                    else -> Text(
+                    else -> LinkifiedText(
                         text = messageBody(message),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Ink
@@ -1732,7 +1779,7 @@ private fun MessageBubble(
                 val caption = message.body.trim()
                 if (isMedia && caption.isNotBlank() && !caption.startsWith("/9j/")) {
                     Spacer(Modifier.height(5.dp))
-                    Text(
+                    LinkifiedText(
                         text = caption,
                         style = MaterialTheme.typography.bodyMedium,
                         color = Ink
@@ -1765,6 +1812,13 @@ private fun MessageBubble(
                             modifier = Modifier.size(11.dp)
                         )
                     }
+                }
+                if (message.reactions.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    MessageReactionBadges(
+                        message = message,
+                        modifier = Modifier.align(Alignment.Start)
+                    )
                 }
             }
         }

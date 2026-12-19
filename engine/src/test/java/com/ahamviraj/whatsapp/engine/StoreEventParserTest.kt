@@ -233,7 +233,8 @@ class StoreEventParserTest {
               {"id":"m1","chatId":"c1","fromMe":true,"timestamp":100,"type":"image",
                "body":"","senderId":"me","isForwarded":true,"ack":3,"caption":"cap",
                "thumbnail":"thumb","mimeType":"image/png","mediaWidth":10,"mediaHeight":20,
-               "mediaDuration":0,"fileName":"a.png","mediaSize":1234},
+               "mediaDuration":0,"fileName":"a.png","mediaSize":1234,
+               "reactions":"[{\"emoji\":\"👍\",\"senders\":[\"u1\"]}]"},
               {"id":"","chatId":"c1"},
               {"id":"m2","chatId":""},
               {"id":"m3","chatId":"c1"}
@@ -258,12 +259,14 @@ class StoreEventParserTest {
         assertEquals(20, first.mediaHeight)
         assertEquals("a.png", first.fileName)
         assertEquals(1234L, first.mediaSize)
+        assertEquals("[{\"emoji\":\"👍\",\"senders\":[\"u1\"]}]", first.reactions)
         assertEquals(777L, first.updatedAt)
 
         val second = messages[1]
         assertEquals("m3", second.id)
         assertEquals("unknown", second.type)
         assertEquals("", second.caption)
+        assertEquals("", second.reactions)
         assertNull(StoreEventParser.parseMessage(JSONObject("""{"id":"x"}""")))
         assertTrue(StoreEventParser.parseMessages(null).isEmpty())
     }

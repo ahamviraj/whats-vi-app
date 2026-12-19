@@ -88,6 +88,7 @@ class WaviDatabaseMigrationTest {
             assertEquals(0, message.mediaDuration)
             assertEquals("", message.fileName)
             assertEquals(0L, message.mediaSize)
+            assertEquals("", message.reactions)
 
             val status = sampleStatus(id = "status-1")
             database.statusDao().upsertAll(listOf(status))
@@ -122,6 +123,7 @@ class WaviDatabaseMigrationTest {
             assertEquals(0, message.mediaDuration)
             assertEquals("", message.fileName)
             assertEquals(0L, message.mediaSize)
+            assertEquals("", message.reactions)
 
             val status = sampleStatus(id = "status-2")
             database.statusDao().upsertAll(listOf(status))
@@ -154,6 +156,7 @@ class WaviDatabaseMigrationTest {
             assertEquals(12, message.mediaDuration)
             assertEquals("photo.jpg", message.fileName)
             assertEquals(4_096L, message.mediaSize)
+            assertEquals("", message.reactions)
 
             val status = sampleStatus(id = "status-3")
             database.statusDao().upsertAll(listOf(status))
@@ -222,6 +225,26 @@ class WaviDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration4To5AddsReactionsColumnWithEmptyDefault() {
+        val dbName = createLegacyDatabase(version = 3) { db ->
+            insertV3Message(db, id = "message-4-5", chatId = "chat-4-5")
+        }
+
+        val helper = openLegacySupportDatabase(dbName, version = 4)
+        try {
+            val db = helper.writableDatabase
+            WaviDatabase.MIGRATION_4_5.migrate(db)
+
+            db.query("SELECT reactions FROM messages WHERE id = 'message-4-5'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("", cursor.getString(0))
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
     private fun sampleStatus(id: String): StatusEntity = StatusEntity(
         id = id,
         name = "Status $id",
@@ -240,7 +263,7 @@ class WaviDatabaseMigrationTest {
             WaviDatabase::class.java,
             dbName
         )
-            .addMigrations(*WaviDatabase.MIGRATIONS_1_4)
+            .addMigrations(*WaviDatabase.MIGRATIONS_1_5)
             .allowMainThreadQueries()
             .build()
         openDatabases += database

@@ -140,7 +140,8 @@ class WaviContentProvider : ContentProvider() {
                         message.mediaHeight,
                         message.mediaDuration,
                         message.fileName,
-                        message.mediaSize
+                        message.mediaSize,
+                        message.reactions
                     )
                 )
             }
@@ -272,7 +273,8 @@ class WaviContentProvider : ContentProvider() {
             "mediaHeight",
             "mediaDuration",
             "fileName",
-            "mediaSize"
+            "mediaSize",
+            "reactions"
         )
 
         private val SEARCH_COLUMNS = arrayOf(

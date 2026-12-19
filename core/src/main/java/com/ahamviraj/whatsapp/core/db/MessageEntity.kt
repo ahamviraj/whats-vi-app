@@ -27,5 +27,6 @@ data class MessageEntity(
     @ColumnInfo(defaultValue = "0") val mediaHeight: Int = 0,
     @ColumnInfo(defaultValue = "0") val mediaDuration: Int = 0,
     @ColumnInfo(defaultValue = "''") val fileName: String = "",
-    @ColumnInfo(defaultValue = "0") val mediaSize: Long = 0
+    @ColumnInfo(defaultValue = "0") val mediaSize: Long = 0,
+    @ColumnInfo(defaultValue = "''") val reactions: String = ""
 )

@@ -14,24 +14,34 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +56,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +67,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +79,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
+import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
+import com.ahamviraj.whatsapp.core.ipc.SendResult
+import com.ahamviraj.whatsapp.ui.theme.Card
+import com.ahamviraj.whatsapp.ui.theme.Mint
+import com.ahamviraj.whatsapp.ui.theme.Night
 import com.ahamviraj.whatsapp.ui.theme.Amber
 import com.ahamviraj.whatsapp.ui.theme.Coral
 import com.ahamviraj.whatsapp.ui.theme.Green
@@ -209,11 +227,239 @@ private fun StatusAvatarItem(
     }
 }
 
+private val QuickStatusReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+
+@Composable
+internal fun StatusTabScreen(
+    statuses: List<StatusEntity>,
+    mediaResults: SharedFlow<MediaResult>,
+    sendResults: SharedFlow<SendResult>,
+    messageActionResults: SharedFlow<MessageActionResult>,
+    onDownloadMedia: (String, String) -> String?,
+    onSendText: (String, String, String?) -> String?,
+    onReactMessage: (String, String, String) -> Boolean
+) {
+    val me = statuses.firstOrNull { it.id == MY_STATUS_ID }
+    val others = remember(statuses) {
+        statuses.filterNot { it.id == MY_STATUS_ID }
+            .sortedByDescending { it.latestTimestamp }
+    }
+    var viewerStatusId by rememberSaveable { mutableStateOf<String?>(null) }
+    val viewingStatus = statuses.firstOrNull { it.id == viewerStatusId }
+    val updateCount = others.count { it.latestTimestamp > 0L }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Paper)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BrandMark(size = 42.dp)
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Status",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Ink
+                )
+                Text(
+                    text = when {
+                        updateCount > 0 -> "$updateCount recent update${if (updateCount == 1) "" else "s"}"
+                        me != null -> "Share and view status updates"
+                        else -> "Updates from your chats"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        HorizontalDivider(color = Line)
+        if (statuses.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                BrandAvatar(
+                    name = "Status",
+                    size = 74.dp
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "No status updates yet",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Ink
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Status updates from your linked WhatsApp session will appear here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (me != null) {
+                    item(key = MY_STATUS_ID) {
+                        StatusTabCard(
+                            status = me,
+                            isMe = true,
+                            onClick = { viewerStatusId = me.id }
+                        )
+                    }
+                }
+                if (others.isNotEmpty()) {
+                    item(key = "others-label") {
+                        SectionLabel(
+                            text = "Recent updates",
+                            trailing = if (updateCount > 0) "$updateCount" else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, top = 6.dp)
+                        )
+                    }
+                    items(others, key = { it.id }) { status ->
+                        StatusTabCard(
+                            status = status,
+                            isMe = false,
+                            onClick = { viewerStatusId = status.id }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (viewingStatus != null) {
+        StatusViewerDialog(
+            status = viewingStatus,
+            mediaResults = mediaResults,
+            sendResults = sendResults,
+            messageActionResults = messageActionResults,
+            onDownloadMedia = onDownloadMedia,
+            onSendText = onSendText,
+            onReactMessage = onReactMessage,
+            onDismiss = { viewerStatusId = null }
+        )
+    }
+}
+
+@Composable
+private fun StatusTabCard(
+    status: StatusEntity,
+    isMe: Boolean,
+    onClick: () -> Unit
+) {
+    val items = remember(status.itemsJson) { parseStatusItems(status.itemsJson) }
+    val displayName = if (isMe) "My status" else status.name.ifBlank { status.id.substringBefore('@') }
+    val subtitle = when {
+        items.isNotEmpty() -> {
+            val count = items.size
+            val newestType = items.lastOrNull()?.type.orEmpty()
+            val label = when {
+                isStatusImage(newestType) -> "Photo"
+                isStatusVideo(newestType) -> "Video"
+                isStatusAudio(newestType) -> "Voice"
+                else -> "Text"
+            }
+            "$label · $count update${if (count == 1) "" else "s"}"
+        }
+        isMe -> status.about.ifBlank { "No active status" }
+        else -> "No active status"
+    }
+    val time = if (status.latestTimestamp > 0L) relativeTime(status.latestTimestamp) else ""
+    val ringBrush = if (status.unviewedCount > 0 && !isMe) {
+        Brush.sweepGradient(listOf(Coral, Amber, Color(0xFF2FCB8A), Sky, Coral))
+    } else {
+        SolidColor(if (items.isNotEmpty()) Green.copy(alpha = 0.6f) else Line)
+    }
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = Card,
+        border = BorderStroke(1.dp, Line),
+        shadowElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .border(width = 2.dp, brush = ringBrush, shape = CircleShape)
+                    .padding(3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                BrandAvatar(
+                    name = status.name.ifBlank { displayName },
+                    size = 48.dp,
+                    avatarUrl = status.avatarUrl
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = listOf(subtitle, time)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (status.unviewedCount > 0 && !isMe) {
+                Surface(
+                    shape = CircleShape,
+                    color = Coral
+                ) {
+                    Text(
+                        text = if (status.unviewedCount > 9) "9+" else status.unviewedCount.toString(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun StatusViewerDialog(
     status: StatusEntity,
     mediaResults: SharedFlow<MediaResult>,
+    sendResults: SharedFlow<SendResult>,
+    messageActionResults: SharedFlow<MessageActionResult>,
     onDownloadMedia: (String, String) -> String?,
+    onSendText: (String, String, String?) -> String?,
+    onReactMessage: (String, String, String) -> Boolean,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -232,6 +478,13 @@ internal fun StatusViewerDialog(
     var mediaErrors by remember(status.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var downloading by remember(status.id) { mutableStateOf<Set<String>>(emptySet()) }
     var downloadRequests by remember(status.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var replyText by rememberSaveable(status.id) { mutableStateOf("") }
+    var replySending by remember(status.id) { mutableStateOf(false) }
+    var pendingReply by remember(status.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var reactionSending by remember(status.id) { mutableStateOf(false) }
+    var pendingReactionId by remember(status.id) { mutableStateOf<String?>(null) }
+    var composerNotice by remember(status.id) { mutableStateOf<String?>(null) }
+    var composerError by remember(status.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(status.id, mediaResults) {
         mediaResults.collect { result ->
@@ -247,6 +500,121 @@ internal fun StatusViewerDialog(
                 mediaErrors = mediaErrors + (
                     itemId to result.error.ifBlank { "Download failed" }
                     )
+            }
+        }
+    }
+
+    LaunchedEffect(status.id, sendResults) {
+        sendResults.collect { result ->
+            val pending = pendingReply ?: return@collect
+            if (result.requestId != pending.first) return@collect
+            pendingReply = null
+            replySending = false
+            if (result.ok) {
+                replyText = ""
+                composerError = null
+                composerNotice = "Reply sent"
+            } else {
+                composerNotice = null
+                composerError = result.error.ifBlank { "Reply failed" }
+            }
+        }
+    }
+
+    LaunchedEffect(status.id, messageActionResults) {
+        messageActionResults.collect { result ->
+            if (result.action != "react") return@collect
+            val pendingId = pendingReactionId ?: return@collect
+            if (result.messageId.isNotBlank() && result.messageId != pendingId) {
+                return@collect
+            }
+            pendingReactionId = null
+            reactionSending = false
+            if (result.ok) {
+                composerError = null
+                composerNotice = "Reaction sent"
+            } else {
+                composerNotice = null
+                composerError = result.error.ifBlank { "Reaction failed" }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingReply) {
+        val pending = pendingReply ?: return@LaunchedEffect
+        delay(SEND_TIMEOUT_MS)
+        if (pendingReply == pending) {
+            pendingReply = null
+            replySending = false
+            composerError = "No response from engine"
+        }
+    }
+    LaunchedEffect(reactionSending) {
+        if (!reactionSending) return@LaunchedEffect
+        delay(12_000L)
+        if (reactionSending) {
+            reactionSending = false
+            pendingReactionId = null
+            composerError = "No response from engine"
+        }
+    }
+    LaunchedEffect(composerNotice) {
+        if (composerNotice != null) {
+            delay(2200L)
+            composerNotice = null
+        }
+    }
+    LaunchedEffect(safeIndex) {
+        composerError = null
+        composerNotice = null
+        replyText = ""
+        reactionSending = false
+        pendingReactionId = null
+    }
+
+    val replyChatId = remember(item?.id, item?.senderId, status.id) {
+        val sender = item?.senderId.orEmpty()
+        when {
+            sender.isNotBlank() &&
+                sender != STATUS_BROADCAST_CHAT_ID &&
+                sender != MY_STATUS_ID -> sender
+            status.id.isNotBlank() &&
+                status.id != MY_STATUS_ID &&
+                status.id != STATUS_BROADCAST_CHAT_ID -> status.id
+            else -> sender
+        }
+    }
+    val sendReaction: (String) -> Unit = { emoji ->
+        val current = item
+        if (current != null && !reactionSending) {
+            composerNotice = null
+            composerError = null
+            reactionSending = true
+            pendingReactionId = current.id
+            val chatId = current.chatId.ifBlank { STATUS_BROADCAST_CHAT_ID }
+            if (!onReactMessage(chatId, current.id, emoji)) {
+                reactionSending = false
+                pendingReactionId = null
+                composerError = "Engine is not connected"
+            }
+        }
+    }
+    val sendReply: () -> Unit = {
+        val current = item
+        val text = replyText.trim()
+        if (current != null && text.isNotEmpty() && !replySending) {
+            composerNotice = null
+            composerError = null
+            if (replyChatId.isBlank()) {
+                composerError = "Cannot reply to this status"
+            } else {
+                val requestId = onSendText(replyChatId, text, current.id)
+                if (requestId == null) {
+                    composerError = "Engine is not connected"
+                } else {
+                    pendingReply = requestId to current.id
+                    replySending = true
+                }
             }
         }
     }
@@ -290,6 +658,7 @@ internal fun StatusViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xF20A1210))
+                .imePadding()
                 .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -433,7 +802,153 @@ internal fun StatusViewerDialog(
                 } else {
                     Spacer(Modifier.height(8.dp))
                 }
+                if (item != null && !isMe) {
+                    StatusComposer(
+                        replyText = replyText,
+                        onReplyTextChange = { replyText = it },
+                        replySending = replySending,
+                        reactionSending = reactionSending,
+                        notice = composerNotice,
+                        error = composerError,
+                        onReact = sendReaction,
+                        onSendReply = sendReply
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun StatusComposer(
+    replyText: String,
+    onReplyTextChange: (String) -> Unit,
+    replySending: Boolean,
+    reactionSending: Boolean,
+    notice: String?,
+    error: String?,
+    onReact: (String) -> Unit,
+    onSendReply: () -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QuickStatusReactions.forEach { emoji ->
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !reactionSending) { onReact(emoji) }
+                ) {
+                    Text(
+                        text = emoji,
+                        fontSize = 18.sp,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            if (reactionSending) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 1.5.dp,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White.copy(alpha = 0.1f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BasicTextField(
+                    value = replyText,
+                    onValueChange = onReplyTextChange,
+                    modifier = Modifier.weight(1f),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                    maxLines = 3,
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            focusManager.clearFocus()
+                            onSendReply()
+                        }
+                    ),
+                    decorationBox = { inner ->
+                        if (replyText.isBlank()) {
+                            Text(
+                                text = "Reply to status…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.5f)
+                            )
+                        }
+                        inner()
+                    }
+                )
+                val canSend = replyText.isNotBlank() && !replySending
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) Green else Color.White.copy(alpha = 0.12f))
+                        .clickable(enabled = canSend) {
+                            focusManager.clearFocus()
+                            onSendReply()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (replySending) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send reply",
+                            tint = if (canSend) Color.White else Color.White.copy(alpha = 0.35f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+        notice?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = Mint,
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp)
+            )
+        }
+        error?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = Coral,
+                modifier = Modifier.padding(start = 8.dp, top = 6.dp)
+            )
         }
     }
 }
@@ -546,17 +1061,25 @@ private fun StatusItemContent(
                         .weight(1f)
                         .clip(RoundedCornerShape(24.dp))
                         .clickable(
-                            enabled = imageType && mediaPath == null && !downloading,
+                            enabled = imageType &&
+                                mediaPath == null &&
+                                !downloading &&
+                                posterBitmap == null,
                             onClick = onDownload
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (posterBitmap != null) {
-                        Image(
+                        ZoomableImage(
                             bitmap = posterBitmap,
                             contentDescription = "$displayName status ${typeLabel.ifBlank { "update" }}",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            onTap = {
+                                if (imageType && mediaPath == null && !downloading) {
+                                    onDownload()
+                                }
+                            }
                         )
                     } else if (downloading) {
                         CircularProgressIndicator(
@@ -639,10 +1162,11 @@ private fun StatusItemContent(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 30.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
+                        LinkifiedText(
                             text = text.ifBlank { "Status update" },
                             style = MaterialTheme.typography.headlineSmall,
                             color = Color.White,
+                            modifier = Modifier.fillMaxWidth(),
                             textAlign = TextAlign.Center
                         )
                     }
@@ -651,12 +1175,12 @@ private fun StatusItemContent(
         }
         if (text.isNotBlank() && text != "Status update" && (videoType || audioType || imageType)) {
             Spacer(Modifier.height(12.dp))
-            Text(
+            LinkifiedText(
                 text = text,
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color.White,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
             )
         }
     }

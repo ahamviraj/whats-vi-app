@@ -153,7 +153,8 @@ class ChatRepository(context: Context) {
         mediaHeight = getInt(getColumnIndexOrThrow("mediaHeight")),
         mediaDuration = getInt(getColumnIndexOrThrow("mediaDuration")),
         fileName = getString(getColumnIndexOrThrow("fileName")),
-        mediaSize = getLong(getColumnIndexOrThrow("mediaSize"))
+        mediaSize = getLong(getColumnIndexOrThrow("mediaSize")),
+        reactions = getString(getColumnIndexOrThrow("reactions")).orEmpty()
     )
 
     private fun Cursor.toSearchResult(): SearchResult = SearchResult(

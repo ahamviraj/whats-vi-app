@@ -217,7 +217,8 @@ internal object StoreEventParser {
             mediaHeight = optInt("mediaHeight"),
             mediaDuration = optInt("mediaDuration"),
             fileName = optString("fileName"),
-            mediaSize = optLong("mediaSize")
+            mediaSize = optLong("mediaSize"),
+            reactions = optString("reactions")
         )
     }
 

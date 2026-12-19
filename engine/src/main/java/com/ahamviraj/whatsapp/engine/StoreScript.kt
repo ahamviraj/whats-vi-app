@@ -224,6 +224,138 @@ internal object StoreScript {
             } catch (e) { return null; }
           }
 
+          function reactionTextOf(entry) {
+            if (!entry) { return ''; }
+            try {
+              return str(entry.aggregateEmoji) || str(entry.emoji) ||
+                str(entry.reactionText) || str(entry.text) || '';
+            } catch (e) { return ''; }
+          }
+
+          function reactionSendersOf(entry) {
+            var out = [];
+            try {
+              var senders = entry && entry.senders;
+              var list = [];
+              if (senders && typeof senders.getModelsArray === 'function') {
+                list = senders.getModelsArray() || [];
+              } else if (senders && typeof senders.length === 'number') {
+                list = senders;
+              }
+              for (var i = 0; i < list.length; i++) {
+                var s = list[i];
+                var jid = str(s && (s.senderUserJid || s.sender || s.id || s.userJid));
+                if (jid) { out.push(jid); }
+              }
+            } catch (e) {}
+            return out;
+          }
+
+          function reactionEntriesOf(holder) {
+            var entries = [];
+            try {
+              var reactions = holder && holder.reactions;
+              var list = [];
+              if (reactions && typeof reactions.getModelsArray === 'function') {
+                list = reactions.getModelsArray() || [];
+              } else if (reactions && typeof reactions.length === 'number') {
+                list = reactions;
+              }
+              for (var i = 0; i < list.length; i++) {
+                var entry = list[i];
+                var emoji = reactionTextOf(entry);
+                if (!emoji) { continue; }
+                entries.push({ emoji: emoji, senders: reactionSendersOf(entry) });
+              }
+            } catch (e) {}
+            return entries;
+          }
+
+          function reactionsOf(msg) {
+           try {
+            if (!msg) { return ''; }
+            var id = '';
+            try { id = str(msg.id); } catch (e) {}
+            var entries = reactionEntriesOf(msg);
+            if (!entries.length) {
+              try {
+                var reactionText = msg.reactionText;
+                if (reactionText) {
+                  entries.push({ emoji: str(reactionText), senders: [] });
+                }
+              } catch (e) {}
+            }
+            if (!entries.length && id) {
+              try {
+                var cols = window.__WAVI_COLS__;
+                var reactions = cols && cols.Reactions;
+                if (reactions) {
+                  var holder = null;
+                  if (typeof reactions.get === 'function') {
+                    try { holder = reactions.get(msg.id) || reactions.get(id); } catch (e) {}
+                  }
+                  if (!entries.length && typeof reactions.getAggregateEmojiAndSender === 'function') {
+                    try {
+                      var agg = reactions.getAggregateEmojiAndSender(id);
+                      if (agg) {
+                        var emoji = reactionTextOf(agg);
+                        if (emoji) {
+                          entries.push({ emoji: emoji, senders: reactionSendersOf(agg) });
+                        } else if (agg.length !== undefined && agg.length) {
+                          for (var a = 0; a < agg.length; a++) {
+                            var item = agg[a];
+                            var em = reactionTextOf(item);
+                            if (em) { entries.push({ emoji: em, senders: reactionSendersOf(item) }); }
+                          }
+                        }
+                      }
+                    } catch (e) {}
+                  }
+                  if (!entries.length && holder) {
+                    entries = reactionEntriesOf(holder);
+                  }
+                  if (!entries.length && typeof reactions.getModelsArray === 'function') {
+                    var holders = reactions.getModelsArray() || [];
+                    for (var i = 0; i < holders.length; i++) {
+                      var h = holders[i];
+                      var key = str(h && (h.msgKey || h.parentKey || h.id));
+                      if (key && (key === id || key.indexOf(id) === 0)) {
+                        var found = reactionEntriesOf(h);
+                        if (!found.length) {
+                          var directEmoji = reactionTextOf(h);
+                          if (directEmoji) {
+                            found.push({
+                              emoji: directEmoji,
+                              senders: reactionSendersOf(h)
+                            });
+                          }
+                        }
+                        entries = found;
+                        if (entries.length) { break; }
+                      }
+                    }
+                  }
+                }
+              } catch (e) {}
+            }
+            if (!entries.length) { return ''; }
+            var merged = [];
+            for (var k = 0; k < entries.length; k++) {
+              var e2 = entries[k];
+              var found = null;
+              for (var m = 0; m < merged.length; m++) {
+                if (merged[m].emoji === e2.emoji) { found = merged[m]; break; }
+              }
+              if (found) {
+                found.senders = found.senders.concat(e2.senders);
+              } else {
+                merged.push({ emoji: e2.emoji, senders: e2.senders.slice() });
+              }
+            }
+            return JSON.stringify(merged);
+           } catch (e) { return ''; }
+          }
+
           function serializeMessage(msg, fallbackChatId) {
             try {
               var id = msg.id || {};
@@ -248,7 +380,8 @@ internal object StoreScript {
                 mediaHeight: Number(msg.height || md.height || ci.height || 0),
                 mediaDuration: Number(msg.duration || md.duration || ci.duration || 0),
                 fileName: str(msg.filename) || str(md.filename) || str(ci.filename),
-                mediaSize: Number(msg.size || md.size || ci.size || 0)
+                mediaSize: Number(msg.size || md.size || ci.size || 0),
+                reactions: reactionsOf(msg)
               };
             } catch (e) { return null; }
           }
@@ -282,8 +415,10 @@ internal object StoreScript {
             }
           }
 
+          var messageSnapshotRequests = {};
           function messagesSnapshot(cols, chatId, limit) {
             try {
+              messageSnapshotRequests[chatId] = limit || 50;
               var arr = cols.Chat.getModelsArray() || [];
               var chat = null;
               for (var i = 0; i < arr.length; i++) {
@@ -333,6 +468,23 @@ internal object StoreScript {
                 var result = await cols.Msg.getMessagesById([messageId]);
                 var list = result && result.messages ? result.messages : [];
                 if (list.length) { return list[0]; }
+              }
+            } catch (e) {}
+            try {
+              var statuses = cols.Status && cols.Status.getModelsArray
+                ? cols.Status.getModelsArray() : [];
+              for (var i = 0; i < statuses.length; i++) {
+                var st = statuses[i];
+                if (st && st.msgs) {
+                  if (typeof st.msgs.get === 'function') {
+                    var direct = st.msgs.get(messageId);
+                    if (direct) { return direct; }
+                  }
+                  var smsgs = st.msgs.getModelsArray ? st.msgs.getModelsArray() : [];
+                  for (var j = 0; j < smsgs.length; j++) {
+                    if (str(smsgs[j].id) === messageId) { return smsgs[j]; }
+                  }
+                }
               }
             } catch (e) {}
             return null;
@@ -1036,6 +1188,14 @@ internal object StoreScript {
               }
               await mod.sendReactionToMsg(msg, String(reaction == null ? '' : reaction));
               postActionResult('react', chatId, messageId, true, '');
+              setTimeout(function () {
+                try {
+                  if (messageSnapshotRequests[chatId] !== undefined) {
+                    messagesSnapshot(cols, chatId, messageSnapshotRequests[chatId]);
+                  }
+                } catch (e) {}
+                try { statusesSnapshot(cols); } catch (e) {}
+              }, 400);
             } catch (e) {
               postActionResult('react', chatId, messageId, false, sendErrorText(e));
             }
@@ -1268,9 +1428,14 @@ internal object StoreScript {
             } catch (e) {}
             var md = msg.mediaData || msg.__x_mediaData || {};
             var ci = mediaContentInfo(msg);
+            var senderId = str(msg.author) ||
+              str(msg.id && msg.id.participant) ||
+              (str(msg.id && msg.id.remote) !== 'status@broadcast'
+                ? str(msg.id && msg.id.remote) : '');
             return {
               id: str(msg.id),
               chatId: str(msg.id && msg.id.remote) || 'status@broadcast',
+              senderId: senderId,
               type: type,
               text: text,
               preview: preview,
@@ -1307,6 +1472,7 @@ internal object StoreScript {
             for (var i = 0; i < rawItems.length; i++) {
               var item = statusItemOf(rawItems[i]);
               if (!item.id) { continue; }
+              if (!item.senderId) { item.senderId = str(s.id); }
               if (!item.timestamp) { item.timestamp = latest; }
               if (item.timestamp > latest) { latest = item.timestamp; }
               if (!item.viewed) { unviewed++; }
@@ -1484,6 +1650,32 @@ internal object StoreScript {
                 cols.Msg.on('change', function (msg) {
                   postMessage(msg, 'change');
                 });
+              }
+            } catch (e) {}
+
+            try {
+              if (cols.Reactions && cols.Reactions.on) {
+                var reactionsPending = null;
+                var scheduleReactionRefresh = function () {
+                  if (reactionsPending) { return; }
+                  reactionsPending = setTimeout(function () {
+                    reactionsPending = null;
+                    try {
+                      var chatIds = Object.keys(messageSnapshotRequests);
+                      for (var r = 0; r < chatIds.length; r++) {
+                        try {
+                          messagesSnapshot(
+                            cols, chatIds[r], messageSnapshotRequests[chatIds[r]]
+                          );
+                        } catch (e) {}
+                      }
+                    } catch (e) {}
+                    try { statusesSnapshot(cols); } catch (e) {}
+                  }, 350);
+                };
+                cols.Reactions.on('add', scheduleReactionRefresh);
+                cols.Reactions.on('change', scheduleReactionRefresh);
+                cols.Reactions.on('remove', scheduleReactionRefresh);
               }
             } catch (e) {}
 

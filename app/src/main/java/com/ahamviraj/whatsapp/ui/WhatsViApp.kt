@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -124,6 +125,7 @@ fun WhatsViApp(
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var statusTabOpen by rememberSaveable { mutableStateOf(false) }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
     val statuses by chatRepository.observeStatuses().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
@@ -174,7 +176,11 @@ fun WhatsViApp(
 
     ConfigureStatusBars(useDarkIcons = !showDiagnostics)
     BackHandler(
-        enabled = profileChatId != null || showDiagnostics || selectedChatId != null || searchOpen
+        enabled = profileChatId != null ||
+            showDiagnostics ||
+            selectedChatId != null ||
+            searchOpen ||
+            statusTabOpen
     ) {
         when {
             profileChatId != null -> profileChatId = null
@@ -184,6 +190,7 @@ fun WhatsViApp(
                 searchOpen = false
                 searchQuery = ""
             }
+            statusTabOpen -> statusTabOpen = false
         }
     }
     BackHandler(enabled = startupVisible) {
@@ -195,6 +202,7 @@ fun WhatsViApp(
         selectedChatId = id
         showDiagnostics = false
         searchOpen = false
+        statusTabOpen = false
         onOpenChatConsumed()
     }
     LaunchedEffect(selectedChatId) {
@@ -206,7 +214,7 @@ fun WhatsViApp(
         selectedChat == null &&
         selectedChatId == null &&
         !searchOpen &&
-        chats.isNotEmpty()
+        (chats.isNotEmpty() || statuses.isNotEmpty())
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -215,11 +223,18 @@ fun WhatsViApp(
                 if (showBottomBar) {
                     AppBottomBar(
                         unreadCount = unreadTotal,
+                        chatsActive = !statusTabOpen,
+                        statusActive = statusTabOpen,
                         onChats = {
                             searchQuery = ""
                             searchOpen = false
+                            statusTabOpen = false
                         },
-                        onSearch = { searchOpen = true },
+                        onStatus = {
+                            searchQuery = ""
+                            searchOpen = false
+                            statusTabOpen = true
+                        },
                         onEngine = { showDiagnostics = true },
                         onSync = onSyncNow
                     )
@@ -269,6 +284,15 @@ fun WhatsViApp(
                     chatId = selectedChatId.orEmpty(),
                     onSyncChat = onSyncChat
                 )
+                statusTabOpen -> StatusTabScreen(
+                    statuses = statuses,
+                    mediaResults = mediaResults,
+                    sendResults = sendResults,
+                    messageActionResults = messageActionResults,
+                    onDownloadMedia = onDownloadMedia,
+                    onSendText = onSendText,
+                    onReactMessage = onReactMessage
+                )
                 searchOpen -> SearchScreen(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
@@ -289,13 +313,17 @@ fun WhatsViApp(
                     statuses = statuses,
                     engineState = engineState,
                     mediaResults = mediaResults,
+                    sendResults = sendResults,
+                    messageActionResults = messageActionResults,
                     notificationsAllowed = notificationsAllowed,
                     onOpenNotificationSettings = onOpenNotificationSettings,
                     onOpenSearch = { searchOpen = true },
                     onOpenChat = { selectedChatId = it },
                     onOpenProfile = { profileChatId = it.id },
                     onOpenDiagnostics = { showDiagnostics = true },
-                    onDownloadMedia = onDownloadMedia
+                    onDownloadMedia = onDownloadMedia,
+                    onSendText = onSendText,
+                    onReactMessage = onReactMessage
                 )
                 engineState.storeReady -> LinkedEmptyScreen(engineState)
                 else -> WelcomeScreen(
@@ -333,8 +361,10 @@ fun WhatsViApp(
 @Composable
 private fun AppBottomBar(
     unreadCount: Int,
+    chatsActive: Boolean,
+    statusActive: Boolean,
     onChats: () -> Unit,
-    onSearch: () -> Unit,
+    onStatus: () -> Unit,
     onEngine: () -> Unit,
     onSync: () -> Unit
 ) {
@@ -353,16 +383,16 @@ private fun AppBottomBar(
                 BottomBarItem(
                     icon = Icons.Rounded.ChatBubble,
                     label = "Chats",
-                    active = true,
+                    active = chatsActive,
                     badge = unreadCount,
                     onClick = onChats,
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
-                    icon = Icons.Rounded.Search,
-                    label = "Search",
-                    active = false,
-                    onClick = onSearch,
+                    icon = Icons.Rounded.RadioButtonUnchecked,
+                    label = "Status",
+                    active = statusActive,
+                    onClick = onStatus,
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
@@ -452,13 +482,17 @@ private fun ChatListScreen(
     statuses: List<StatusEntity>,
     engineState: EngineUiState,
     mediaResults: SharedFlow<MediaResult>,
+    sendResults: SharedFlow<SendResult>,
+    messageActionResults: SharedFlow<MessageActionResult>,
     notificationsAllowed: Boolean,
     onOpenNotificationSettings: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (ChatEntity) -> Unit,
     onOpenDiagnostics: () -> Unit,
-    onDownloadMedia: (String, String) -> String?
+    onDownloadMedia: (String, String) -> String?,
+    onSendText: (String, String, String?) -> String?,
+    onReactMessage: (String, String, String) -> Boolean
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var viewerStatusId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -689,7 +723,11 @@ private fun ChatListScreen(
             StatusViewerDialog(
                 status = viewingStatus,
                 mediaResults = mediaResults,
+                sendResults = sendResults,
+                messageActionResults = messageActionResults,
                 onDownloadMedia = onDownloadMedia,
+                onSendText = onSendText,
+                onReactMessage = onReactMessage,
                 onDismiss = { viewerStatusId = null }
             )
         }
