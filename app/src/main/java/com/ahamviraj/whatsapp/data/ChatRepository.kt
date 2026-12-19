@@ -9,6 +9,7 @@ import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
 import com.ahamviraj.whatsapp.core.db.SearchResultKind
+import com.ahamviraj.whatsapp.core.db.StatusEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +29,9 @@ class ChatRepository(context: Context) {
 
     fun observeChats(): Flow<List<ChatEntity>> =
         observe(WaviContract.chatsUri()) { queryChats() }
+
+    fun observeStatuses(): Flow<List<StatusEntity>> =
+        observe(WaviContract.statusesUri()) { queryStatuses() }
 
     fun observeMessages(
         chatId: String,
@@ -83,6 +87,16 @@ class ChatRepository(context: Context) {
         }
     }
 
+    private fun queryStatuses(): List<StatusEntity> {
+        val cursor = resolver.query(WaviContract.statusesUri(), null, null, null, null)
+            ?: return emptyList()
+        return cursor.use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.toStatus())
+            }
+        }
+    }
+
     private fun queryMessages(uri: Uri): List<MessageEntity> {
         val cursor = resolver.query(uri, null, null, null, null) ?: return emptyList()
         return cursor.use { c ->
@@ -103,6 +117,21 @@ class ChatRepository(context: Context) {
         lastMessageText = getString(getColumnIndexOrThrow("lastMessageText")),
         lastMessageTimestamp = getLong(getColumnIndexOrThrow("lastMessageTimestamp")),
         lastMessageFromMe = getInt(getColumnIndexOrThrow("lastMessageFromMe")) != 0,
+        updatedAt = getLong(getColumnIndexOrThrow("updatedAt")),
+        avatarUrl = getString(getColumnIndexOrThrow("avatarUrl")).orEmpty(),
+        phoneNumber = getString(getColumnIndexOrThrow("phoneNumber")).orEmpty(),
+        about = getString(getColumnIndexOrThrow("about")).orEmpty()
+    )
+
+    private fun Cursor.toStatus(): StatusEntity = StatusEntity(
+        id = getString(getColumnIndexOrThrow("id")),
+        name = getString(getColumnIndexOrThrow("name")).orEmpty(),
+        phoneNumber = getString(getColumnIndexOrThrow("phoneNumber")).orEmpty(),
+        about = getString(getColumnIndexOrThrow("about")).orEmpty(),
+        avatarUrl = getString(getColumnIndexOrThrow("avatarUrl")).orEmpty(),
+        latestTimestamp = getLong(getColumnIndexOrThrow("latestTimestamp")),
+        unviewedCount = getInt(getColumnIndexOrThrow("unviewedCount")),
+        itemsJson = getString(getColumnIndexOrThrow("itemsJson")).orEmpty(),
         updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
     )
 

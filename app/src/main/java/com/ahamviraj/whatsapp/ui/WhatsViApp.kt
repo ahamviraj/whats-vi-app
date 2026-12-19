@@ -63,8 +63,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahamviraj.whatsapp.core.db.ChatEntity
+import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
+import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
 import com.ahamviraj.whatsapp.ui.theme.Amber
@@ -79,6 +81,7 @@ import com.ahamviraj.whatsapp.ui.theme.Night
 import com.ahamviraj.whatsapp.ui.theme.Paper
 import com.ahamviraj.whatsapp.ui.theme.Sky
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 
@@ -88,7 +91,9 @@ fun WhatsViApp(
     chatRepository: ChatRepository,
     sendResults: SharedFlow<SendResult>,
     mediaResults: SharedFlow<MediaResult>,
+    messageActionResults: SharedFlow<MessageActionResult>,
     notificationsAllowed: Boolean,
+    online: Boolean,
     openChatId: String?,
     onOpenChatConsumed: () -> Unit,
     onActiveChatChanged: (String?) -> Unit,
@@ -96,16 +101,33 @@ fun WhatsViApp(
     onStartEngine: () -> Unit,
     onStopEngine: () -> Unit,
     onSyncNow: () -> Unit,
+    onOpenRawWeb: () -> Unit,
     onSyncChat: (String) -> Unit,
-    onSendText: (String, String) -> Boolean,
-    onDownloadMedia: (String, String) -> Boolean
+    onSendText: (String, String, String?) -> String?,
+    onForwardMessage: (String, String, String) -> Boolean,
+    onReactMessage: (String, String, String) -> Boolean,
+    onDeleteMessage: (String, String, Boolean) -> Boolean,
+    onSendMedia: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        Boolean,
+        Boolean
+    ) -> String?,
+    onDownloadMedia: (String, String) -> String?,
+    onStartCall: (String) -> Unit
 ) {
     var selectedChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var profileChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
+    val statuses by chatRepository.observeStatuses().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
+    val profileChat = chats.firstOrNull { it.id == profileChatId }
     val qrText = engineState.qr
     val qrBitmap by produceState<ImageBitmap?>(initialValue = null, qrText) {
         value = if (qrText.isNullOrBlank()) {
@@ -115,10 +137,47 @@ fun WhatsViApp(
         }
     }
     val unreadTotal = remember(chats) { chats.sumOf { it.unreadCount } }
+    var startupVisible by rememberSaveable { mutableStateOf(true) }
+    var startupElapsedMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        if (startupVisible) {
+            onStartEngine()
+            delay(STARTUP_SYNC_DELAY_MS)
+            if (startupVisible) onSyncNow()
+        }
+    }
+    LaunchedEffect(startupVisible) {
+        if (!startupVisible) return@LaunchedEffect
+        while (startupVisible && startupElapsedMs < STARTUP_SYNC_TIMEOUT_MS) {
+            delay(1000L)
+            startupElapsedMs += 1000L
+        }
+        if (startupVisible) startupVisible = false
+    }
+    LaunchedEffect(engineState.storeReady, engineState.qr, startupVisible) {
+        if (!startupVisible) return@LaunchedEffect
+        if (engineState.qr != null) {
+            startupVisible = false
+            return@LaunchedEffect
+        }
+        if (engineState.storeReady) {
+            delay(1_200L)
+            startupVisible = false
+        }
+    }
+    LaunchedEffect(online, startupVisible) {
+        if (!startupVisible || online) return@LaunchedEffect
+        delay(STARTUP_OFFLINE_DISMISS_MS)
+        if (!online) startupVisible = false
+    }
 
     ConfigureStatusBars(useDarkIcons = !showDiagnostics)
-    BackHandler(enabled = showDiagnostics || selectedChatId != null || searchOpen) {
+    BackHandler(
+        enabled = profileChatId != null || showDiagnostics || selectedChatId != null || searchOpen
+    ) {
         when {
+            profileChatId != null -> profileChatId = null
             showDiagnostics -> showDiagnostics = false
             selectedChatId != null -> selectedChatId = null
             searchOpen -> {
@@ -126,6 +185,9 @@ fun WhatsViApp(
                 searchQuery = ""
             }
         }
+    }
+    BackHandler(enabled = startupVisible) {
+        startupVisible = false
     }
 
     LaunchedEffect(openChatId) {
@@ -146,28 +208,29 @@ fun WhatsViApp(
         !searchOpen &&
         chats.isNotEmpty()
 
-    Scaffold(
-        containerColor = if (showDiagnostics) Night else Paper,
-        bottomBar = {
-            if (showBottomBar) {
-                AppBottomBar(
-                    unreadCount = unreadTotal,
-                    onChats = {
-                        searchQuery = ""
-                        searchOpen = false
-                    },
-                    onSearch = { searchOpen = true },
-                    onEngine = { showDiagnostics = true },
-                    onSync = onSyncNow
-                )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = if (showDiagnostics) Night else Paper,
+            bottomBar = {
+                if (showBottomBar) {
+                    AppBottomBar(
+                        unreadCount = unreadTotal,
+                        onChats = {
+                            searchQuery = ""
+                            searchOpen = false
+                        },
+                        onSearch = { searchOpen = true },
+                        onEngine = { showDiagnostics = true },
+                        onSync = onSyncNow
+                    )
+                }
             }
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+        ) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
             when {
                 showDiagnostics -> DiagnosticsScreen(
                     engineState = engineState,
@@ -176,7 +239,8 @@ fun WhatsViApp(
                     onOpenNotificationSettings = onOpenNotificationSettings,
                     onStartEngine = onStartEngine,
                     onStopEngine = onStopEngine,
-                    onSyncNow = onSyncNow
+                    onSyncNow = onSyncNow,
+                    onOpenRawWeb = onOpenRawWeb
                 )
                 qrText != null -> LinkDeviceScreen(
                     qrBitmap = qrBitmap,
@@ -188,10 +252,18 @@ fun WhatsViApp(
                     repository = chatRepository,
                     sendResults = sendResults,
                     mediaResults = mediaResults,
+                    messageActionResults = messageActionResults,
+                    callAvailable = engineState.call.available,
                     onBack = { selectedChatId = null },
+                    onOpenProfile = { profileChatId = selectedChat.id },
                     onSyncChat = onSyncChat,
                     onSendText = onSendText,
-                    onDownloadMedia = onDownloadMedia
+                    onForwardMessage = onForwardMessage,
+                    onReactMessage = onReactMessage,
+                    onDeleteMessage = onDeleteMessage,
+                    onSendMedia = onSendMedia,
+                    onDownloadMedia = onDownloadMedia,
+                    onStartCall = onStartCall
                 )
                 selectedChatId != null -> OpeningChatScreen(
                     chatId = selectedChatId.orEmpty(),
@@ -214,11 +286,13 @@ fun WhatsViApp(
                 )
                 chats.isNotEmpty() -> ChatListScreen(
                     chats = chats,
+                    statuses = statuses,
                     engineState = engineState,
                     notificationsAllowed = notificationsAllowed,
                     onOpenNotificationSettings = onOpenNotificationSettings,
                     onOpenSearch = { searchOpen = true },
                     onOpenChat = { selectedChatId = it },
+                    onOpenProfile = { profileChatId = it.id },
                     onOpenDiagnostics = { showDiagnostics = true }
                 )
                 engineState.storeReady -> LinkedEmptyScreen(engineState)
@@ -229,6 +303,27 @@ fun WhatsViApp(
                     onSyncNow = onSyncNow
                 )
             }
+            }
+        }
+        if (startupVisible) {
+            StartupSyncOverlay(
+                online = online,
+                storeReady = engineState.storeReady,
+                elapsedMs = startupElapsedMs,
+                onSkip = { startupVisible = false }
+            )
+        }
+        if (profileChat != null) {
+            ContactProfileDialog(
+                chat = profileChat,
+                onDismiss = { profileChatId = null },
+                onOpenChat = {
+                    profileChatId = null
+                    selectedChatId = profileChat.id
+                    searchOpen = false
+                    searchQuery = ""
+                }
+            )
         }
     }
 }
@@ -352,14 +447,18 @@ private fun BottomBarItem(
 @Composable
 private fun ChatListScreen(
     chats: List<ChatEntity>,
+    statuses: List<StatusEntity>,
     engineState: EngineUiState,
     notificationsAllowed: Boolean,
     onOpenNotificationSettings: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenChat: (String) -> Unit,
+    onOpenProfile: (ChatEntity) -> Unit,
     onOpenDiagnostics: () -> Unit
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
+    var viewerStatusId by rememberSaveable { mutableStateOf<String?>(null) }
+    val viewingStatus = statuses.firstOrNull { it.id == viewerStatusId }
     val unreadCount = remember(chats) { chats.sumOf { it.unreadCount } }
     val visibleChats = remember(chats, filter) {
         when (filter) {
@@ -467,7 +566,22 @@ private fun ChatListScreen(
             }
         }
 
+        if (statuses.isNotEmpty()) {
+            StatusSection(
+                statuses = statuses,
+                onOpenStatus = { viewerStatusId = it.id }
+            )
+        }
+
         if (chats.isNotEmpty()) {
+            if (statuses.isNotEmpty()) {
+                SectionLabel(
+                    text = "Quick chats",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 6.dp)
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -476,7 +590,11 @@ private fun ChatListScreen(
                 horizontalArrangement = Arrangement.spacedBy(15.dp)
             ) {
                 chats.take(6).forEach { chat ->
-                    QuickChat(chat = chat, onClick = { onOpenChat(chat.id) })
+                    QuickChat(
+                        chat = chat,
+                        onClick = { onOpenChat(chat.id) },
+                        onAvatarClick = { onOpenProfile(chat) }
+                    )
                 }
             }
         } else {
@@ -530,7 +648,12 @@ private fun ChatListScreen(
                     )
                 }
                 items(pinned, key = { "pinned-${it.id}" }) { chat ->
-                    ChatRowCard(chat = chat, pinned = true, onClick = { onOpenChat(chat.id) })
+                    ChatRowCard(
+                        chat = chat,
+                        pinned = true,
+                        onClick = { onOpenChat(chat.id) },
+                        onAvatarClick = { onOpenProfile(chat) }
+                    )
                 }
             }
             if (recent.isNotEmpty()) {
@@ -544,7 +667,12 @@ private fun ChatListScreen(
                     )
                 }
                 items(recent, key = { it.id }) { chat ->
-                    ChatRowCard(chat = chat, pinned = false, onClick = { onOpenChat(chat.id) })
+                    ChatRowCard(
+                        chat = chat,
+                        pinned = false,
+                        onClick = { onOpenChat(chat.id) },
+                        onAvatarClick = { onOpenProfile(chat) }
+                    )
                 }
             }
             if (visibleChats.isEmpty()) {
@@ -553,11 +681,21 @@ private fun ChatListScreen(
                 }
             }
         }
+        if (viewingStatus != null) {
+            StatusViewerDialog(
+                status = viewingStatus,
+                onDismiss = { viewerStatusId = null }
+            )
+        }
     }
 }
 
 @Composable
-private fun QuickChat(chat: ChatEntity, onClick: () -> Unit) {
+private fun QuickChat(
+    chat: ChatEntity,
+    onClick: () -> Unit,
+    onAvatarClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .width(62.dp)
@@ -567,6 +705,8 @@ private fun QuickChat(chat: ChatEntity, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(58.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onAvatarClick)
                 .border(
                     width = 2.dp,
                     brush = Brush.sweepGradient(
@@ -579,7 +719,8 @@ private fun QuickChat(chat: ChatEntity, onClick: () -> Unit) {
             BrandAvatar(
                 name = chat.name.ifBlank { chat.id },
                 size = 52.dp,
-                isGroup = chat.isGroup
+                isGroup = chat.isGroup,
+                avatarUrl = chat.avatarUrl
             )
             if (chat.unreadCount > 0) {
                 Box(
@@ -612,7 +753,12 @@ private fun QuickChat(chat: ChatEntity, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun ChatRowCard(chat: ChatEntity, pinned: Boolean, onClick: () -> Unit) {
+internal fun ChatRowCard(
+    chat: ChatEntity,
+    pinned: Boolean,
+    onClick: () -> Unit,
+    onAvatarClick: (() -> Unit)? = null
+) {
     val previewBody = chatPreviewText(chat.lastMessageText)
     val preview = when {
         previewBody.isNotBlank() && chat.lastMessageFromMe -> "You: $previewBody"
@@ -638,7 +784,15 @@ internal fun ChatRowCard(chat: ChatEntity, pinned: Boolean, onClick: () -> Unit)
             BrandAvatar(
                 name = chat.name.ifBlank { chat.id },
                 size = 46.dp,
-                isGroup = chat.isGroup
+                isGroup = chat.isGroup,
+                avatarUrl = chat.avatarUrl,
+                modifier = if (onAvatarClick != null) {
+                    Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onAvatarClick)
+                } else {
+                    Modifier
+                }
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(

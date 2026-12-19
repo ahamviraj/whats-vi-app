@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
@@ -55,7 +56,8 @@ internal fun DiagnosticsScreen(
     onOpenNotificationSettings: () -> Unit,
     onStartEngine: () -> Unit,
     onStopEngine: () -> Unit,
-    onSyncNow: () -> Unit
+    onSyncNow: () -> Unit,
+    onOpenRawWeb: () -> Unit
 ) {
     val active = engineState.storeReady && engineState.state != "stopped"
     LazyColumn(
@@ -188,6 +190,28 @@ internal fun DiagnosticsScreen(
         }
 
         item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                DiagCard(
+                    label = "Calls",
+                    value = if (engineState.call.available) "Ready" else "Gated",
+                    sub = engineState.call.reason.ifBlank {
+                        if (engineState.call.available) "Voice enabled" else "Checking support"
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                DiagCard(
+                    label = "Last call",
+                    value = engineState.call.phase.replaceFirstChar { it.uppercase() },
+                    sub = engineState.call.peerName.ifBlank { "No active call" },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -218,6 +242,55 @@ internal fun DiagnosticsScreen(
                     text = "QR · ${if (engineState.qr != null) "waiting for scan" else "not required"}",
                     time = "—"
                 )
+            }
+        }
+
+        item {
+            Surface(
+                onClick = onOpenRawWeb,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF16231F),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(Color(0xFF2FCB8A).copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = Color(0xFF7BF0C0),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Raw WhatsApp Web",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Open the original web.whatsapp.com interface",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.48f)
+                        )
+                    }
+                    Text(
+                        text = "OPEN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF7BF0C0),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 

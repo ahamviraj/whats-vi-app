@@ -3,6 +3,9 @@ package com.ahamviraj.whatsapp
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -28,7 +31,31 @@ class MainActivity : ComponentActivity() {
 
     private val openChatId = mutableStateOf<String?>(null)
     private val notificationsAllowed = mutableStateOf(false)
+    private val online = mutableStateOf(true)
     private var activeChatId: String? = null
+
+    private val connectivityManager by lazy {
+        getSystemService(ConnectivityManager::class.java)
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            online.value = hasInternet()
+        }
+
+        override fun onLost(network: Network) {
+            online.value = hasInternet()
+        }
+
+        override fun onCapabilitiesChanged(
+            network: Network,
+            networkCapabilities: NetworkCapabilities
+        ) {
+            online.value = networkCapabilities.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET
+            )
+        }
+    }
 
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -41,6 +68,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         engineClient = EngineClient(applicationContext)
         chatRepository = ChatRepository(applicationContext)
+        connectivityManager.registerDefaultNetworkCallback(networkCallback)
+        online.value = hasInternet()
         requestNotificationPermissionIfNeeded()
         if (savedInstanceState == null) {
             openChatId.value = intent?.getStringExtra(WaviConstants.EXTRA_OPEN_CHAT_ID)
@@ -53,7 +82,9 @@ class MainActivity : ComponentActivity() {
                     chatRepository = chatRepository,
                     sendResults = engineClient.sendResults,
                     mediaResults = engineClient.mediaResults,
+                    messageActionResults = engineClient.messageActionResults,
                     notificationsAllowed = notificationsAllowed.value,
+                    online = online.value,
                     openChatId = openChatId.value,
                     onOpenChatConsumed = { openChatId.value = null },
                     onActiveChatChanged = ::onActiveChatChanged,
@@ -61,18 +92,21 @@ class MainActivity : ComponentActivity() {
                     onStartEngine = ::startEngine,
                     onStopEngine = ::stopEngine,
                     onSyncNow = ::syncNow,
+                    onOpenRawWeb = ::openRawWeb,
                     onSyncChat = ::syncChat,
                     onSendText = engineClient::sendText,
-                    onDownloadMedia = engineClient::downloadMedia
+                    onForwardMessage = engineClient::forwardMessage,
+                    onReactMessage = engineClient::reactToMessage,
+                    onDeleteMessage = engineClient::deleteMessage,
+                    onSendMedia = engineClient::sendMedia,
+                    onDownloadMedia = engineClient::downloadMedia,
+                    onStartCall = ::startCall
                 )
             }
         }
 
         if (savedInstanceState == null) {
-            when {
-                openChatId.value != null -> engineClient.start()
-                intent?.getBooleanExtra(EXTRA_AUTOSTART, false) == true -> startEngine()
-            }
+            engineClient.start()
         }
     }
 
@@ -96,12 +130,26 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        try {
+            connectivityManager.unregisterNetworkCallback(networkCallback)
+        } catch (_: IllegalArgumentException) {
+        }
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra(WaviConstants.EXTRA_OPEN_CHAT_ID)
             ?.takeIf { it.isNotBlank() }
             ?.let { openChatId.value = it }
+    }
+
+    private fun hasInternet(): Boolean {
+        val network = connectivityManager.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -126,6 +174,10 @@ class MainActivity : ComponentActivity() {
         startActivity(intent)
     }
 
+    private fun openRawWeb() {
+        startActivity(Intent(this, RawWebActivity::class.java))
+    }
+
     private fun startEngine() {
         engineClient.start()
         Toast.makeText(this, "Engine starting…", Toast.LENGTH_SHORT).show()
@@ -143,6 +195,16 @@ class MainActivity : ComponentActivity() {
 
     private fun syncChat(chatId: String) {
         engineClient.syncChat(chatId)
+    }
+
+    private fun startCall(chatId: String) {
+        if (chatId.isBlank()) return
+        val intent = Intent(this, CallActivity::class.java).apply {
+            putExtra(WaviConstants.EXTRA_CALL_ACTION, WaviConstants.CALL_ACTION_START)
+            putExtra(WaviConstants.EXTRA_CALL_CHAT_ID, chatId)
+            putExtra(WaviConstants.EXTRA_CALL_VIDEO, false)
+        }
+        startActivity(intent)
     }
 
     companion object {

@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import coil.compose.AsyncImage
 import com.ahamviraj.whatsapp.ui.theme.Amber
 import com.ahamviraj.whatsapp.ui.theme.Card
 import com.ahamviraj.whatsapp.ui.theme.Coral
@@ -80,7 +82,8 @@ fun BrandAvatar(
     name: String,
     size: Dp,
     modifier: Modifier = Modifier,
-    isGroup: Boolean = false
+    isGroup: Boolean = false,
+    avatarUrl: String? = null
 ) {
     val colors = if (isGroup) {
         listOf(Green, GreenSoft, Color(0xFF2FCB8A))
@@ -101,6 +104,14 @@ fun BrandAvatar(
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.2).sp
         )
+        if (!avatarUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = avatarUrl,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 

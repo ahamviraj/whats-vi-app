@@ -1,9 +1,18 @@
 package com.ahamviraj.whatsapp.ui
 
+import android.Manifest
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,14 +36,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -42,12 +63,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,15 +80,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.emoji2.emojipicker.EmojiPickerView
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
+import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
+import com.ahamviraj.whatsapp.ui.theme.Amber
 import com.ahamviraj.whatsapp.ui.theme.Card
 import com.ahamviraj.whatsapp.ui.theme.Coral
 import com.ahamviraj.whatsapp.ui.theme.Green
@@ -78,7 +109,9 @@ import com.ahamviraj.whatsapp.ui.theme.PaperDeep
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 internal fun ConversationScreen(
@@ -86,24 +119,65 @@ internal fun ConversationScreen(
     repository: ChatRepository,
     sendResults: SharedFlow<SendResult>,
     mediaResults: SharedFlow<MediaResult>,
+    messageActionResults: SharedFlow<MessageActionResult>,
+    callAvailable: Boolean,
     onBack: () -> Unit,
+    onOpenProfile: () -> Unit,
     onSyncChat: (String) -> Unit,
-    onSendText: (String, String) -> Boolean,
-    onDownloadMedia: (String, String) -> Boolean
+    onSendText: (String, String, String?) -> String?,
+    onForwardMessage: (String, String, String) -> Boolean,
+    onReactMessage: (String, String, String) -> Boolean,
+    onDeleteMessage: (String, String, Boolean) -> Boolean,
+    onSendMedia: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        Boolean,
+        Boolean
+    ) -> String?,
+    onDownloadMedia: (String, String) -> String?,
+    onStartCall: (String) -> Unit
 ) {
     val messages by remember(chat.id) {
         repository.observeMessages(chat.id)
     }.collectAsState(initial = emptyList())
+    val forwardChats by remember {
+        repository.observeChats()
+    }.collectAsState(initial = emptyList())
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     var draft by rememberSaveable(chat.id) { mutableStateOf("") }
     var sending by remember(chat.id) { mutableStateOf(false) }
+    var pendingTextRequestId by remember(chat.id) { mutableStateOf<String?>(null) }
     var sendError by remember(chat.id) { mutableStateOf<String?>(null) }
-    var mediaPaths by remember(chat.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var mediaPaths by remember(chat.id) {
+        mutableStateOf(DownloadedMediaStore.load(context))
+    }
     var mediaErrors by remember(chat.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var downloadingMedia by remember(chat.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadRequests by remember(chat.id) {
+        mutableStateOf<Map<String, String>>(emptyMap())
+    }
     var viewerPath by remember { mutableStateOf<String?>(null) }
     var viewerMessageId by remember { mutableStateOf<String?>(null) }
+    var mediaSending by remember(chat.id) { mutableStateOf(false) }
+    var pendingMediaRequestId by remember(chat.id) { mutableStateOf<String?>(null) }
+    var mediaSendError by remember(chat.id) { mutableStateOf<String?>(null) }
+    var showEmojiPicker by rememberSaveable(chat.id) { mutableStateOf(false) }
+    var showAttachMenu by rememberSaveable(chat.id) { mutableStateOf(false) }
+    var actionMessage by remember(chat.id) { mutableStateOf<MessageEntity?>(null) }
+    var replyTo by remember(chat.id) { mutableStateOf<MessageEntity?>(null) }
+    var forwardingMessage by remember(chat.id) { mutableStateOf<MessageEntity?>(null) }
+    var deletingMessage by remember(chat.id) { mutableStateOf<MessageEntity?>(null) }
+    var actionError by remember(chat.id) { mutableStateOf<String?>(null) }
+    var actionNotice by remember(chat.id) { mutableStateOf<String?>(null) }
+    var recorder by remember(chat.id) { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember(chat.id) { mutableStateOf<File?>(null) }
+    var recordingSeconds by remember(chat.id) { mutableStateOf(0) }
     val viewerMessage = messages.firstOrNull { it.id == viewerMessageId }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(chat.id) {
         onSyncChat(chat.id)
@@ -111,17 +185,22 @@ internal fun ConversationScreen(
     LaunchedEffect(chat.id, mediaResults) {
         mediaResults.collect { result ->
             if (result.messageId.isBlank()) return@collect
-            downloadingMedia = downloadingMedia - result.messageId
+            val requestId = result.requestId
+            if (requestId.isBlank()) return@collect
+            val messageId = downloadRequests[requestId] ?: return@collect
+            downloadRequests = downloadRequests - requestId
+            downloadingMedia = downloadingMedia - messageId
             if (result.ok && result.path.isNotBlank()) {
-                mediaPaths = mediaPaths + (result.messageId to result.path)
-                mediaErrors = mediaErrors - result.messageId
+                mediaPaths = mediaPaths + (messageId to result.path)
+                DownloadedMediaStore.save(context, messageId, result.path)
+                mediaErrors = mediaErrors - messageId
                 if (result.mimeType.startsWith("image/")) {
                     viewerPath = result.path
-                    viewerMessageId = result.messageId
+                    viewerMessageId = messageId
                 }
             } else {
                 mediaErrors = mediaErrors + (
-                    result.messageId to result.error.ifBlank { "Download failed" }
+                    messageId to result.error.ifBlank { "Download failed" }
                     )
             }
         }
@@ -130,29 +209,230 @@ internal fun ConversationScreen(
         if (!downloadingMedia.contains(message.id) && !mediaPaths.containsKey(message.id)) {
             downloadingMedia = downloadingMedia + message.id
             mediaErrors = mediaErrors - message.id
-            if (!onDownloadMedia(chat.id, message.id)) {
+            val requestId = onDownloadMedia(chat.id, message.id)
+            if (requestId == null) {
                 downloadingMedia = downloadingMedia - message.id
                 mediaErrors = mediaErrors + (message.id to "Engine is not connected")
+            } else {
+                downloadRequests = downloadRequests + (requestId to message.id)
             }
         }
     }
-    LaunchedEffect(chat.id, sendResults) {
-        sendResults.collect { result ->
-            if (result.chatId == chat.id) {
-                sending = false
-                sendError = if (result.ok) null else {
-                    result.error.ifBlank { "Send failed" }
+    val sendPickedMedia: (Uri?, Boolean, Boolean) -> Unit = { uri, asVoice, asDocument ->
+        if (uri == null || mediaSending) {
+            Unit
+        } else {
+            scope.launch {
+                mediaSending = true
+                mediaSendError = null
+                val media = prepareOutgoingMedia(context, uri)
+                if (media == null) {
+                    mediaSending = false
+                    mediaSendError = "Could not read the selected file"
+                } else {
+                    val caption = if (asVoice) "" else draft.trim()
+                    val requestId = onSendMedia(
+                        chat.id,
+                        media.file.absolutePath,
+                        media.mimeType,
+                        media.fileName,
+                        caption,
+                        asVoice,
+                        asDocument
+                    )
+                    if (requestId != null) {
+                        pendingMediaRequestId = requestId
+                        draft = ""
+                    } else {
+                        mediaSending = false
+                        mediaSendError = "Engine is not connected"
+                    }
                 }
             }
         }
     }
-    LaunchedEffect(sending) {
-        if (sending) {
-            delay(SEND_TIMEOUT_MS)
-            if (sending) {
-                sending = false
-                sendError = "No response from engine"
+
+    val startVoiceRecording: () -> Unit = {
+        if (recorder != null || mediaSending) {
+            Unit
+        } else {
+            val file = newVoiceRecordingFile(context)
+            val newRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
             }
+            try {
+                newRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                newRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                newRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                newRecorder.setAudioEncodingBitRate(64_000)
+                newRecorder.setAudioSamplingRate(44_100)
+                newRecorder.setOutputFile(file.absolutePath)
+                newRecorder.prepare()
+                newRecorder.start()
+                recordingFile = file
+                recordingSeconds = 0
+                recorder = newRecorder
+                mediaSendError = null
+            } catch (t: Throwable) {
+                newRecorder.release()
+                file.delete()
+                mediaSendError = "Could not start recording"
+            }
+        }
+    }
+
+    val stopVoiceRecording: () -> Unit = {
+        val current = recorder
+        val file = recordingFile
+        recorder = null
+        recordingFile = null
+        if (current != null && file != null) {
+            try {
+                current.stop()
+            } catch (t: Throwable) {
+                file.delete()
+                mediaSendError = "Recording was too short"
+            } finally {
+                current.release()
+            }
+            if (file.isFile && file.length() > 0L) {
+                mediaSending = true
+                mediaSendError = null
+                val requestId = onSendMedia(
+                    chat.id,
+                    file.absolutePath,
+                    "audio/mp4",
+                    file.name,
+                    "",
+                    true,
+                    false
+                )
+                if (requestId != null) {
+                    pendingMediaRequestId = requestId
+                } else {
+                    mediaSending = false
+                    mediaSendError = "Engine is not connected"
+                }
+            }
+        }
+    }
+
+    val recordPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceRecording()
+        } else {
+            mediaSendError = "Microphone permission is required"
+        }
+    }
+    val requestVoiceRecording: () -> Unit = {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            startVoiceRecording()
+        } else {
+            recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri -> sendPickedMedia(uri, false, false) }
+    val documentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> sendPickedMedia(uri, false, true) }
+    val audioPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> sendPickedMedia(uri, false, false) }
+
+    DisposableEffect(chat.id) {
+        onDispose {
+            recorder?.let { current ->
+                try {
+                    current.stop()
+                } catch (_: Throwable) {
+                }
+                current.release()
+            }
+            recorder = null
+            recordingFile?.delete()
+            recordingFile = null
+        }
+    }
+
+    LaunchedEffect(recorder) {
+        if (recorder == null) return@LaunchedEffect
+        while (recorder != null) {
+            delay(1000L)
+            recordingSeconds += 1
+        }
+    }
+
+    LaunchedEffect(chat.id, messageActionResults) {
+        messageActionResults.collect { result ->
+            if (result.chatId != chat.id) return@collect
+            if (result.ok) {
+                actionError = null
+                actionNotice = when (result.action) {
+                    "forward" -> "Message forwarded"
+                    "react" -> "Reaction sent"
+                    "delete" -> "Message deleted"
+                    else -> null
+                }
+            } else {
+                actionNotice = null
+                actionError = result.error.ifBlank { "Action failed" }
+            }
+        }
+    }
+    LaunchedEffect(actionNotice) {
+        if (actionNotice != null) {
+            delay(2200L)
+            actionNotice = null
+        }
+    }
+    LaunchedEffect(chat.id, sendResults) {
+        sendResults.collect { result ->
+            if (result.chatId != chat.id) return@collect
+            val requestId = result.requestId
+            if (requestId.isBlank()) return@collect
+            if (requestId == pendingTextRequestId) {
+                pendingTextRequestId = null
+                sending = false
+                sendError = if (result.ok) null else {
+                    result.error.ifBlank { "Send failed" }
+                }
+            } else if (requestId == pendingMediaRequestId) {
+                pendingMediaRequestId = null
+                mediaSending = false
+                mediaSendError = if (result.ok) null else {
+                    result.error.ifBlank { "Media send failed" }
+                }
+            }
+        }
+    }
+    LaunchedEffect(pendingTextRequestId) {
+        val requestId = pendingTextRequestId ?: return@LaunchedEffect
+        delay(SEND_TIMEOUT_MS)
+        if (pendingTextRequestId == requestId) {
+            pendingTextRequestId = null
+            sending = false
+            sendError = "No response from engine"
+        }
+    }
+    LaunchedEffect(pendingMediaRequestId) {
+        val requestId = pendingMediaRequestId ?: return@LaunchedEffect
+        delay(MEDIA_SEND_TIMEOUT_MS)
+        if (pendingMediaRequestId == requestId) {
+            pendingMediaRequestId = null
+            mediaSending = false
+            mediaSendError = "No response from engine"
         }
     }
     LaunchedEffect(messages.size) {
@@ -184,9 +464,18 @@ internal fun ConversationScreen(
             BrandAvatar(
                 name = chat.name.ifBlank { chat.id },
                 size = 40.dp,
-                isGroup = chat.isGroup
+                isGroup = chat.isGroup,
+                avatarUrl = chat.avatarUrl,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenProfile)
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenProfile)
+            ) {
                 Text(
                     text = chat.name.ifBlank { chat.id },
                     style = MaterialTheme.typography.titleSmall,
@@ -213,6 +502,14 @@ internal fun ConversationScreen(
                     )
                 }
             }
+            if (!chat.isGroup) {
+                IconTile(
+                    imageVector = Icons.Rounded.Call,
+                    contentDescription = "Voice call",
+                    onClick = { onStartCall(chat.id) },
+                    tint = if (callAvailable) Green else Muted
+                )
+            }
             IconTile(
                 imageVector = Icons.Rounded.Sync,
                 contentDescription = "Sync chat",
@@ -238,7 +535,8 @@ internal fun ConversationScreen(
                     BrandAvatar(
                         name = chat.name.ifBlank { chat.id },
                         size = 66.dp,
-                        isGroup = chat.isGroup
+                        isGroup = chat.isGroup,
+                        avatarUrl = chat.avatarUrl
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
@@ -291,13 +589,68 @@ internal fun ConversationScreen(
                                 viewerMessageId = mediaMessage.id
                                 viewerPath = path
                             },
-                            onDownload = { requestDownload(message) }
+                            onDownload = { requestDownload(message) },
+                            onLongPress = {
+                                actionMessage = message
+                                showEmojiPicker = false
+                                showAttachMenu = false
+                                actionError = null
+                            }
                         )
                     }
                 }
             }
         }
 
+        if (showEmojiPicker) {
+            EmojiPickerPanel(
+                onPick = { emoji -> draft += emoji },
+                onClose = { showEmojiPicker = false }
+            )
+        }
+        if (showAttachMenu) {
+            AttachmentMenu(
+                onPhoto = {
+                    showAttachMenu = false
+                    imagePicker.launch("image/*")
+                },
+                onDocument = {
+                    showAttachMenu = false
+                    documentPicker.launch(arrayOf("*/*"))
+                },
+                onAudio = {
+                    showAttachMenu = false
+                    audioPicker.launch(arrayOf("audio/*"))
+                }
+            )
+        }
+        actionMessage?.let { selected ->
+            MessageActionsSheet(
+                message = selected,
+                onReply = {
+                    replyTo = selected
+                    actionMessage = null
+                },
+                onReact = { reaction ->
+                    actionMessage = null
+                    actionError = null
+                    if (!onReactMessage(chat.id, selected.id, reaction)) {
+                        actionError = "Engine is not connected"
+                    }
+                },
+                onForward = {
+                    actionMessage = null
+                    forwardingMessage = selected
+                    actionError = null
+                },
+                onDelete = {
+                    actionMessage = null
+                    deletingMessage = selected
+                    actionError = null
+                },
+                onDismiss = { actionMessage = null }
+            )
+        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -307,63 +660,147 @@ internal fun ConversationScreen(
             border = BorderStroke(1.dp, Line),
             shadowElevation = 8.dp
         ) {
-            Row(
-                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BasicTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink),
-                    maxLines = 4,
-                    cursorBrush = SolidColor(Green),
-                    decorationBox = { inner ->
-                        if (draft.isBlank()) {
-                            Text(
-                                text = "Message",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Muted
-                            )
-                        }
-                        inner()
-                    }
+            Column {
+                replyTo?.let { replied ->
+                    ReplyPreview(
+                        message = replied,
+                        onCancel = { replyTo = null }
+                    )
+                }
+                Row(
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                IconTile(
+                    imageVector = Icons.Rounded.EmojiEmotions,
+                    contentDescription = "Emoji",
+                    onClick = {
+                        showEmojiPicker = !showEmojiPicker
+                        showAttachMenu = false
+                    },
+                    size = 34.dp,
+                    corner = 12.dp,
+                    container = if (showEmojiPicker) Mint else Color.Transparent,
+                    tint = if (showEmojiPicker) Green else Muted,
+                    iconSize = 18.dp
                 )
-                if (sending) {
+                IconTile(
+                    imageVector = Icons.Rounded.AttachFile,
+                    contentDescription = "Attach",
+                    onClick = {
+                        showAttachMenu = !showAttachMenu
+                        showEmojiPicker = false
+                    },
+                    size = 34.dp,
+                    corner = 12.dp,
+                    container = if (showAttachMenu) Mint else Color.Transparent,
+                    tint = if (showAttachMenu) Green else Muted,
+                    iconSize = 18.dp
+                )
+                if (recorder != null) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Coral)
+                        )
+                        Text(
+                            text = "Recording ${formatDuration(recordingSeconds)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Ink
+                        )
+                        Text(
+                            text = "Tap stop to send",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted
+                        )
+                    }
+                } else {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink),
+                        maxLines = 4,
+                        cursorBrush = SolidColor(Green),
+                        decorationBox = { inner ->
+                            if (draft.isBlank()) {
+                                Text(
+                                    text = "Message",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Muted
+                                )
+                            }
+                            inner()
+                        }
+                    )
+                }
+                if (sending || mediaSending) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         color = Green,
                         strokeWidth = 2.dp
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(
-                            if (draft.isNotBlank() && !sending) Green
-                            else PaperDeep
+                if (draft.isNotBlank() && recorder == null) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(if (!sending && !mediaSending) Green else PaperDeep)
+                            .clickable(enabled = !sending && !mediaSending) {
+                                val text = draft.trim()
+                                if (text.isEmpty()) return@clickable
+                                sendError = null
+                                mediaSendError = null
+                                val requestId = onSendText(chat.id, text, replyTo?.id)
+                                if (requestId != null) {
+                                    pendingTextRequestId = requestId
+                                    sending = true
+                                    draft = ""
+                                    replyTo = null
+                                } else {
+                                    sendError = "Engine is not connected"
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Send",
+                            tint = if (!sending && !mediaSending) Color.White else Muted,
+                            modifier = Modifier.size(18.dp)
                         )
-                        .clickable(enabled = draft.isNotBlank() && !sending) {
-                            val text = draft.trim()
-                            if (text.isEmpty()) return@clickable
-                            sendError = null
-                            if (onSendText(chat.id, text)) {
-                                sending = true
-                                draft = ""
-                            } else {
-                                sendError = "Engine is not connected"
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send",
-                        tint = if (draft.isNotBlank() && !sending) Color.White else Muted,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(if (recorder != null) Coral else PaperDeep)
+                            .clickable(enabled = !sending && !mediaSending) {
+                                if (recorder != null) {
+                                    stopVoiceRecording()
+                                } else {
+                                    requestVoiceRecording()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (recorder != null) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = if (recorder != null) "Stop recording" else "Record voice note",
+                            tint = if (recorder != null) Color.White else Muted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 }
             }
         }
@@ -375,6 +812,66 @@ internal fun ConversationScreen(
                 modifier = Modifier.padding(start = 20.dp, bottom = 8.dp)
             )
         }
+        mediaSendError?.let { error ->
+            Text(
+                text = error,
+                color = Coral,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = 20.dp, bottom = 8.dp)
+            )
+        }
+        actionError?.let { error ->
+            Text(
+                text = error,
+                color = Coral,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = 20.dp, bottom = 8.dp)
+            )
+        }
+        actionNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = Green,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = 20.dp, bottom = 8.dp)
+            )
+        }
+    }
+
+    forwardingMessage?.let { message ->
+        ForwardPickerDialog(
+            chats = forwardChats,
+            currentChatId = chat.id,
+            onPick = { target ->
+                forwardingMessage = null
+                actionError = null
+                if (!onForwardMessage(chat.id, message.id, target.id)) {
+                    actionError = "Engine is not connected"
+                }
+            },
+            onDismiss = { forwardingMessage = null }
+        )
+    }
+
+    deletingMessage?.let { message ->
+        DeleteMessageDialog(
+            message = message,
+            onDeleteForMe = {
+                deletingMessage = null
+                actionError = null
+                if (!onDeleteMessage(chat.id, message.id, false)) {
+                    actionError = "Engine is not connected"
+                }
+            },
+            onDeleteForEveryone = {
+                deletingMessage = null
+                actionError = null
+                if (!onDeleteMessage(chat.id, message.id, true)) {
+                    actionError = "Engine is not connected"
+                }
+            },
+            onDismiss = { deletingMessage = null }
+        )
     }
 
     viewerPath?.let { path ->
@@ -390,6 +887,466 @@ internal fun ConversationScreen(
     }
 }
 
+private val QuickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+
+@Composable
+private fun ReplyPreview(
+    message: MessageEntity,
+    onCancel: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 8.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(34.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Green)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (message.fromMe) "Replying to your message" else "Replying to message",
+                style = MaterialTheme.typography.labelSmall,
+                color = Green
+            )
+            Text(
+                text = messageBody(message).ifBlank { mediaLabel(message.type) },
+                style = MaterialTheme.typography.bodySmall,
+                color = Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconTile(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Cancel reply",
+            onClick = onCancel,
+            size = 28.dp,
+            corner = 9.dp,
+            container = Color.Transparent,
+            tint = Muted,
+            iconSize = 15.dp
+        )
+    }
+}
+
+@Composable
+private fun MessageActionsSheet(
+    message: MessageEntity,
+    onReply: () -> Unit,
+    onReact: (String) -> Unit,
+    onForward: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = Card,
+        border = BorderStroke(1.dp, Line),
+        shadowElevation = 8.dp
+    ) {
+        Column(modifier = Modifier.padding(bottom = 10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Message actions",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Ink
+                    )
+                    Text(
+                        text = messageBody(message).ifBlank { mediaLabel(message.type) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconTile(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close actions",
+                    onClick = onDismiss,
+                    size = 30.dp,
+                    corner = 10.dp,
+                    container = Color.Transparent,
+                    tint = Muted,
+                    iconSize = 16.dp
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickReactions.forEach { emoji ->
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onReact(emoji) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = emoji, fontSize = 21.sp)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onReact("") }
+                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Remove",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted
+                    )
+                }
+            }
+            HorizontalDivider(color = Line)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                AttachmentChoice(
+                    icon = Icons.AutoMirrored.Rounded.Reply,
+                    label = "Reply",
+                    color = Green,
+                    onClick = onReply
+                )
+                AttachmentChoice(
+                    icon = Icons.Rounded.Share,
+                    label = "Forward",
+                    color = Amber,
+                    onClick = onForward
+                )
+                AttachmentChoice(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "Delete",
+                    color = Coral,
+                    onClick = onDelete
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForwardPickerDialog(
+    chats: List<ChatEntity>,
+    currentChatId: String,
+    onPick: (ChatEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Paper,
+            border = BorderStroke(1.dp, Line),
+            shadowElevation = 16.dp
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Forward to",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Ink
+                )
+                Spacer(Modifier.height(10.dp))
+                if (chats.isEmpty()) {
+                    Text(
+                        text = "No chats available",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                        items(chats, key = { it.id }) { target ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onPick(target) }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                BrandAvatar(
+                                    name = target.name.ifBlank { target.id },
+                                    size = 40.dp,
+                                    isGroup = target.isGroup,
+                                    avatarUrl = target.avatarUrl
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = target.name.ifBlank { target.id },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (target.isGroup) "Group" else "Chat",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Muted
+                                    )
+                                }
+                                if (target.id == currentChatId) {
+                                    Text(
+                                        text = "Current",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Green
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Muted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteMessageDialog(
+    message: MessageEntity,
+    onDeleteForMe: () -> Unit,
+    onDeleteForEveryone: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Paper,
+            border = BorderStroke(1.dp, Line),
+            shadowElevation = 16.dp
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    text = "Delete message?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Ink
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (message.fromMe) {
+                        "Delete this message for everyone, or only from this device."
+                    } else {
+                        "Delete this message from this device."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted
+                )
+                Spacer(Modifier.height(12.dp))
+                if (message.fromMe) {
+                    DialogAction(
+                        label = "Delete for everyone",
+                        color = Coral,
+                        onClick = onDeleteForEveryone
+                    )
+                }
+                DialogAction(
+                    label = "Delete for me",
+                    color = Ink,
+                    onClick = onDeleteForMe
+                )
+                DialogAction(
+                    label = "Cancel",
+                    color = Muted,
+                    onClick = onDismiss
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogAction(
+    label: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun EmojiPickerPanel(
+    onPick: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = Card,
+        border = BorderStroke(1.dp, Line),
+        shadowElevation = 8.dp
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Emoji",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Ink,
+                    modifier = Modifier.weight(1f)
+                )
+                IconTile(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close emoji picker",
+                    onClick = onClose,
+                    size = 30.dp,
+                    corner = 10.dp,
+                    container = Color.Transparent,
+                    tint = Muted,
+                    iconSize = 16.dp
+                )
+            }
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(252.dp),
+                factory = { context ->
+                    EmojiPickerView(context).apply {
+                        emojiGridColumns = 8
+                    }
+                },
+                update = { view ->
+                    view.setOnEmojiPickedListener { item -> onPick(item.emoji) }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentMenu(
+    onPhoto: () -> Unit,
+    onDocument: () -> Unit,
+    onAudio: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = Card,
+        border = BorderStroke(1.dp, Line),
+        shadowElevation = 8.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            AttachmentChoice(
+                icon = Icons.Rounded.Photo,
+                label = "Photo",
+                color = Green,
+                onClick = onPhoto
+            )
+            AttachmentChoice(
+                icon = Icons.Rounded.InsertDriveFile,
+                label = "Document",
+                color = Coral,
+                onClick = onDocument
+            )
+            AttachmentChoice(
+                icon = Icons.Rounded.Audiotrack,
+                label = "Audio",
+                color = Amber,
+                onClick = onAudio
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentChoice(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(color.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = color,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Ink
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: MessageEntity,
@@ -397,7 +1354,8 @@ private fun MessageBubble(
     downloading: Boolean,
     mediaError: String?,
     onOpenMedia: (MessageEntity, String) -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    onLongPress: () -> Unit
 ) {
     val isMedia = isMediaMessage(message.type)
     val thumbnail by produceState<ImageBitmap?>(
@@ -446,6 +1404,10 @@ private fun MessageBubble(
         horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start
     ) {
         Surface(
+            modifier = Modifier.combinedClickable(
+                onClick = {},
+                onLongClick = onLongPress
+            ),
             color = if (message.fromMe) Mint else Card,
             shape = shape,
             shadowElevation = 1.dp
@@ -456,20 +1418,28 @@ private fun MessageBubble(
                     .widthIn(max = 290.dp)
             ) {
                 when {
+                    message.type == "ptt" || message.type == "audio" -> AudioBubble(
+                        message = message,
+                        mediaPath = mediaPath,
+                        downloading = downloading,
+                        onDownload = onDownload,
+                        onLongPress = onLongPress
+                    )
                     image != null -> {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(15.dp))
-                                .clickable(
-                                    enabled = canOpenImage ||
-                                        (canDownloadImage && !downloading)
-                                ) {
-                                    if (canOpenImage) {
-                                        onOpenMedia(message, mediaPath.orEmpty())
-                                    } else {
-                                        onDownload()
-                                    }
-                                }
+                                .combinedClickable(
+                                    enabled = true,
+                                    onClick = {
+                                        if (canOpenImage) {
+                                            onOpenMedia(message, mediaPath.orEmpty())
+                                        } else if (canDownloadImage && !downloading) {
+                                            onDownload()
+                                        }
+                                    },
+                                    onLongClick = onLongPress
+                                )
                         ) {
                             Image(
                                 bitmap = image,
@@ -516,9 +1486,11 @@ private fun MessageBubble(
                     }
                     isMedia -> MediaPlaceholder(
                         message = message,
+                        mediaPath = mediaPath,
                         downloading = downloading,
                         canDownload = canDownloadImage,
-                        onDownload = onDownload
+                        onDownload = onDownload,
+                        onLongPress = onLongPress
                     )
                     else -> Text(
                         text = messageBody(message),
@@ -568,13 +1540,144 @@ private fun MessageBubble(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AudioBubble(
+    message: MessageEntity,
+    mediaPath: String?,
+    downloading: Boolean,
+    onDownload: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val path = mediaPath.orEmpty()
+    val ready = path.isNotBlank()
+    var playing by remember(message.id) { mutableStateOf(false) }
+    var player by remember(message.id) { mutableStateOf<MediaPlayer?>(null) }
+
+    fun stop() {
+        player?.let {
+            try {
+                it.stop()
+            } catch (_: Throwable) {
+            }
+            it.release()
+        }
+        player = null
+        playing = false
+    }
+
+    DisposableEffect(message.id, mediaPath) {
+        onDispose { stop() }
+    }
+
+    val details = buildList {
+        if (message.mediaDuration > 0) add(formatDuration(message.mediaDuration))
+        if (message.mediaSize > 0) add(formatFileSize(message.mediaSize))
+    }.joinToString(" · ")
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(15.dp))
+            .combinedClickable(
+                enabled = true,
+                onClick = {
+                    if (!ready) {
+                        if (!downloading) {
+                            onDownload()
+                        }
+                        return@combinedClickable
+                    }
+                    if (playing) {
+                        stop()
+                        return@combinedClickable
+                    }
+                    try {
+                        val mp = MediaPlayer()
+                        mp.setDataSource(path)
+                        mp.prepare()
+                        mp.setOnCompletionListener {
+                            playing = false
+                            it.release()
+                            if (player === it) player = null
+                        }
+                        mp.start()
+                        player = mp
+                        playing = true
+                    } catch (t: Throwable) {
+                        stop()
+                    }
+                },
+                onLongClick = onLongPress
+            ),
+        shape = RoundedCornerShape(15.dp),
+        color = if (message.fromMe) Color.White.copy(alpha = 0.58f) else PaperDeep
+    ) {
+        Row(
+            modifier = Modifier.padding(11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Green),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (playing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playing) "Stop audio" else "Play audio",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (message.type == "ptt") "Voice note" else "Audio",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Ink
+                )
+                Text(
+                    text = when {
+                        downloading -> "Downloading…"
+                        ready -> details.ifBlank { "Tap to play" }
+                        else -> "Tap to download"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted
+                )
+            }
+            if (ready) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = Green,
+                    modifier = Modifier.size(17.dp)
+                )
+            } else if (!downloading) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = Green,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaPlaceholder(
     message: MessageEntity,
+    mediaPath: String?,
     downloading: Boolean,
     canDownload: Boolean,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    onLongPress: () -> Unit
 ) {
+    val context = LocalContext.current
+    val downloaded = !mediaPath.isNullOrBlank()
     val details = buildList {
         if (message.mediaDuration > 0) add(formatDuration(message.mediaDuration))
         if (message.fileName.isNotBlank()) add(message.fileName)
@@ -590,7 +1693,17 @@ private fun MediaPlaceholder(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(15.dp))
-            .clickable(enabled = canDownload && !downloading, onClick = onDownload),
+            .combinedClickable(
+                enabled = true,
+                onClick = {
+                    if (downloaded) {
+                        openLocalFile(context, mediaPath.orEmpty(), message.mimeType)
+                    } else if (canDownload && !downloading) {
+                        onDownload()
+                    }
+                },
+                onLongClick = onLongPress
+            ),
         shape = RoundedCornerShape(15.dp),
         color = if (message.fromMe) Color.White.copy(alpha = 0.58f) else PaperDeep
     ) {
@@ -634,6 +1747,11 @@ private fun MediaPlaceholder(
                         style = MaterialTheme.typography.labelSmall,
                         color = Muted
                     )
+                    downloaded -> Text(
+                        text = "Saved · tap to open",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Green
+                    )
                     canDownload -> Text(
                         text = "Tap to download",
                         style = MaterialTheme.typography.labelSmall,
@@ -641,7 +1759,14 @@ private fun MediaPlaceholder(
                     )
                 }
             }
-            if (canDownload && !downloading) {
+            if (downloaded) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = Green,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (canDownload && !downloading) {
                 Icon(
                     imageVector = Icons.Rounded.Download,
                     contentDescription = null,

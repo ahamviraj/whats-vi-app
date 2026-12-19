@@ -13,9 +13,11 @@ import android.os.Messenger
 import android.os.RemoteException
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
+import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.engine.EngineService
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.UUID
 
 /**
  * UI-process handle to the `:engine` service.
@@ -43,6 +46,11 @@ class EngineClient(context: Context) {
 
     private val _mediaResults = MutableSharedFlow<MediaResult>(extraBufferCapacity = 8)
     val mediaResults: SharedFlow<MediaResult> = _mediaResults.asSharedFlow()
+
+    private val _messageActionResults =
+        MutableSharedFlow<MessageActionResult>(extraBufferCapacity = 8)
+    val messageActionResults: SharedFlow<MessageActionResult> =
+        _messageActionResults.asSharedFlow()
 
     private var serviceMessenger: Messenger? = null
     private var bound = false
@@ -106,7 +114,8 @@ class EngineClient(context: Context) {
                             chatId = data.getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
                             ok = data.getBoolean(EngineIpc.KEY_OK),
                             error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
-                            messageId = data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty()
+                            messageId = data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty(),
+                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
                         )
                     )
                 }
@@ -118,9 +127,26 @@ class EngineClient(context: Context) {
                             ok = data.getBoolean(EngineIpc.KEY_OK),
                             path = data.getString(EngineIpc.KEY_MEDIA_PATH).orEmpty(),
                             mimeType = data.getString(EngineIpc.KEY_MIME_TYPE).orEmpty(),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
+                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                        )
+                    )
+                }
+                EngineIpc.MSG_MESSAGE_ACTION_RESULT -> {
+                    val data = msg.data
+                    _messageActionResults.tryEmit(
+                        MessageActionResult(
+                            chatId = data.getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
+                            messageId = data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty(),
+                            action = data.getString(EngineIpc.KEY_ACTION).orEmpty(),
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
                             error = data.getString(EngineIpc.KEY_ERROR).orEmpty()
                         )
                     )
+                }
+                EngineIpc.MSG_CALL_STATE -> {
+                    val call = msg.data.toCallState()
+                    _state.update { it.copy(call = call) }
                 }
                 else -> super.handleMessage(msg)
             }
@@ -220,37 +246,169 @@ class EngineClient(context: Context) {
         }
     }
 
-    fun downloadMedia(chatId: String, messageId: String): Boolean {
-        val messenger = serviceMessenger ?: return false
+    fun downloadMedia(chatId: String, messageId: String): String? {
+        val messenger = serviceMessenger ?: return null
+        val requestId = UUID.randomUUID().toString()
         val msg = Message.obtain(null, EngineIpc.MSG_DOWNLOAD_MEDIA)
         msg.data = Bundle().apply {
             putString(EngineIpc.KEY_CHAT_ID, chatId)
             putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
         }
         return try {
             messenger.send(msg)
-            true
+            requestId
         } catch (e: RemoteException) {
             Log.w(TAG, "Media download failed", e)
-            false
+            null
         }
     }
 
-    fun sendText(chatId: String, text: String): Boolean {
-        val messenger = serviceMessenger ?: return false
+    fun sendMedia(
+        chatId: String,
+        filePath: String,
+        mimeType: String,
+        fileName: String,
+        caption: String = "",
+        asVoiceNote: Boolean = false,
+        asDocument: Boolean = false
+    ): String? {
+        val messenger = serviceMessenger ?: return null
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_SEND_MEDIA)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_FILE_PATH, filePath)
+            putString(EngineIpc.KEY_MIME_TYPE, mimeType)
+            putString(EngineIpc.KEY_FILE_NAME, fileName)
+            putString(EngineIpc.KEY_CAPTION, caption)
+            putBoolean(EngineIpc.KEY_MEDIA_VOICE, asVoiceNote)
+            putBoolean(EngineIpc.KEY_MEDIA_DOCUMENT, asDocument)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            requestId
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Media send failed", e)
+            null
+        }
+    }
+
+    fun sendText(
+        chatId: String,
+        text: String,
+        quotedMessageId: String? = null
+    ): String? {
+        val messenger = serviceMessenger ?: return null
+        val requestId = UUID.randomUUID().toString()
         val msg = Message.obtain(null, EngineIpc.MSG_SEND_TEXT)
         msg.data = Bundle().apply {
             putString(EngineIpc.KEY_CHAT_ID, chatId)
             putString(EngineIpc.KEY_TEXT, text)
+            putString(EngineIpc.KEY_QUOTED_MESSAGE_ID, quotedMessageId)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            requestId
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Send failed", e)
+            null
+        }
+    }
+
+    fun forwardMessage(chatId: String, messageId: String, targetChatId: String): Boolean =
+        sendMessageAction("forward") {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+            putString(EngineIpc.KEY_TARGET_CHAT_ID, targetChatId)
+        }
+
+    fun reactToMessage(chatId: String, messageId: String, reaction: String): Boolean =
+        sendMessageAction("react") {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+            putString(EngineIpc.KEY_REACTION, reaction)
+        }
+
+    fun deleteMessage(chatId: String, messageId: String, forEveryone: Boolean): Boolean =
+        sendMessageAction("delete") {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+            putBoolean(EngineIpc.KEY_FOR_EVERYONE, forEveryone)
+        }
+
+    private fun sendMessageAction(action: String, fill: Bundle.() -> Unit): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val msg = Message.obtain(null, EngineIpc.MSG_MESSAGE_ACTION)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_ACTION, action)
+            fill()
         }
         return try {
             messenger.send(msg)
             true
         } catch (e: RemoteException) {
-            Log.w(TAG, "Send failed", e)
+            Log.w(TAG, "Message action $action failed", e)
             false
         }
     }
+
+    fun startCall(chatId: String, video: Boolean = false): Boolean {
+        if (chatId.isBlank()) return false
+        return sendCallCommand(EngineIpc.MSG_CALL_START) {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putBoolean(EngineIpc.KEY_CALL_VIDEO, video)
+        }
+    }
+
+    fun acceptCall(callId: String? = null): Boolean =
+        sendCallCommand(EngineIpc.MSG_CALL_ACCEPT) {
+            putString(EngineIpc.KEY_CALL_ID, callId.orEmpty())
+        }
+
+    fun rejectCall(callId: String? = null): Boolean =
+        sendCallCommand(EngineIpc.MSG_CALL_REJECT) {
+            putString(EngineIpc.KEY_CALL_ID, callId.orEmpty())
+        }
+
+    fun endCall(callId: String? = null): Boolean =
+        sendCallCommand(EngineIpc.MSG_CALL_END) {
+            putString(EngineIpc.KEY_CALL_ID, callId.orEmpty())
+        }
+
+    fun setCallMuted(muted: Boolean): Boolean =
+        sendCallCommand(EngineIpc.MSG_CALL_MUTE) {
+            putBoolean(EngineIpc.KEY_CALL_MUTE, muted)
+        }
+
+    private fun sendCallCommand(what: Int, fill: Bundle.() -> Unit): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val msg = Message.obtain(null, what)
+        msg.data = Bundle().apply(fill)
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Call command $what failed", e)
+            false
+        }
+    }
+
+    private fun Bundle.toCallState(): CallStateInfo = CallStateInfo(
+        phase = getString(EngineIpc.KEY_CALL_PHASE).orEmpty().ifBlank { "idle" },
+        available = getBoolean(EngineIpc.KEY_CALL_AVAILABLE),
+        reason = getString(EngineIpc.KEY_CALL_REASON).orEmpty(),
+        callId = getString(EngineIpc.KEY_CALL_ID).orEmpty(),
+        chatId = getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
+        peerName = getString(EngineIpc.KEY_CALL_PEER_NAME).orEmpty(),
+        outgoing = getBoolean(EngineIpc.KEY_CALL_OUTGOING),
+        isVideo = getBoolean(EngineIpc.KEY_CALL_VIDEO),
+        muted = getBoolean(EngineIpc.KEY_CALL_MUTED),
+        connectedAt = getLong(EngineIpc.KEY_CALL_CONNECTED_AT),
+        error = getString(EngineIpc.KEY_CALL_ERROR).orEmpty()
+    )
 
     private fun sendUiState() {
         val messenger = serviceMessenger ?: return
