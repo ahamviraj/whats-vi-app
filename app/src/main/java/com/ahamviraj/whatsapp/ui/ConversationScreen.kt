@@ -7,6 +7,26 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -79,6 +99,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -178,6 +199,7 @@ internal fun ConversationScreen(
     var recordingSeconds by remember(chat.id) { mutableStateOf(0) }
     val viewerMessage = messages.firstOrNull { it.id == viewerMessageId }
     val scope = rememberCoroutineScope()
+    val haptics = rememberMotionHaptics()
 
     LaunchedEffect(chat.id) {
         onSyncChat(chat.id)
@@ -459,7 +481,8 @@ internal fun ConversationScreen(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "Back",
                 onClick = onBack,
-                tint = Ink
+                tint = Ink,
+                modifier = Modifier.pressScale(pressedScale = 0.92f)
             )
             BrandAvatar(
                 name = chat.name.ifBlank { chat.id },
@@ -467,12 +490,14 @@ internal fun ConversationScreen(
                 isGroup = chat.isGroup,
                 avatarUrl = chat.avatarUrl,
                 modifier = Modifier
+                    .pressScale(pressedScale = 0.94f)
                     .clip(CircleShape)
                     .clickable(onClick = onOpenProfile)
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .pressScale(pressedScale = 0.98f)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onOpenProfile)
             ) {
@@ -507,14 +532,16 @@ internal fun ConversationScreen(
                     imageVector = Icons.Rounded.Call,
                     contentDescription = "Voice call",
                     onClick = { onStartCall(chat.id) },
-                    tint = if (callAvailable) Green else Muted
+                    tint = if (callAvailable) Green else Muted,
+                    modifier = Modifier.pressScale(pressedScale = 0.92f)
                 )
             }
             IconTile(
                 imageVector = Icons.Rounded.Sync,
                 contentDescription = "Sync chat",
                 onClick = { onSyncChat(chat.id) },
-                tint = Green
+                tint = Green,
+                modifier = Modifier.pressScale(pressedScale = 0.92f)
             )
         }
         HorizontalDivider(color = Line)
@@ -524,91 +551,141 @@ internal fun ConversationScreen(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            if (messages.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    BrandAvatar(
-                        name = chat.name.ifBlank { chat.id },
-                        size = 66.dp,
-                        isGroup = chat.isGroup,
-                        avatarUrl = chat.avatarUrl
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "Loading messages…",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Ink
-                    )
-                    Text(
-                        text = "The latest messages are synced from your linked session.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Muted,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Card.copy(alpha = 0.76f),
-                                border = BorderStroke(1.dp, Line)
+            AnimatedContent(
+                targetState = messages.isEmpty(),
+                transitionSpec = {
+                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(140))
+                },
+                label = "messagesState"
+            ) { empty ->
+                if (empty) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        BrandAvatar(
+                            name = chat.name.ifBlank { chat.id },
+                            size = 66.dp,
+                            isGroup = chat.isGroup,
+                            avatarUrl = chat.avatarUrl
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Loading messages…",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Ink
+                        )
+                        Text(
+                            text = "The latest messages are synced from your linked session.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = dayChipLabel(messages.lastOrNull()?.timestamp ?: 0L),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Muted,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Card.copy(alpha = 0.76f),
+                                    border = BorderStroke(1.dp, Line)
+                                ) {
+                                    Text(
+                                        text = dayChipLabel(messages.lastOrNull()?.timestamp ?: 0L),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Muted,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
-                    }
-                    items(messages, key = { it.id }) { message ->
-                        MessageBubble(
-                            message = message,
-                            mediaPath = mediaPaths[message.id],
-                            downloading = downloadingMedia.contains(message.id),
-                            mediaError = mediaErrors[message.id],
-                            onOpenMedia = { mediaMessage, path ->
-                                viewerMessageId = mediaMessage.id
-                                viewerPath = path
-                            },
-                            onDownload = { requestDownload(message) },
-                            onLongPress = {
-                                actionMessage = message
-                                showEmojiPicker = false
-                                showAttachMenu = false
-                                actionError = null
-                            }
-                        )
+                        items(messages, key = { it.id }) { message ->
+                            MessageBubble(
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    placementSpec = spring(
+                                        dampingRatio = 0.82f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    fadeOutSpec = tween(160)
+                                ),
+                                message = message,
+                                mediaPath = mediaPaths[message.id],
+                                downloading = downloadingMedia.contains(message.id),
+                                mediaError = mediaErrors[message.id],
+                                onOpenMedia = { mediaMessage, path ->
+                                    viewerMessageId = mediaMessage.id
+                                    viewerPath = path
+                                },
+                                onDownload = { requestDownload(message) },
+                                onLongPress = {
+                                    actionMessage = message
+                                    showEmojiPicker = false
+                                    showAttachMenu = false
+                                    actionError = null
+                                },
+                                onReply = {
+                                    replyTo = message
+                                    actionMessage = null
+                                    showEmojiPicker = false
+                                    showAttachMenu = false
+                                    actionError = null
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (showEmojiPicker) {
+        AnimatedVisibility(
+            visible = showEmojiPicker,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                expandFrom = Alignment.Bottom
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically(
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Bottom
+            ) + fadeOut(tween(120))
+        ) {
             EmojiPickerPanel(
                 onPick = { emoji -> draft += emoji },
                 onClose = { showEmojiPicker = false }
             )
         }
-        if (showAttachMenu) {
+        AnimatedVisibility(
+            visible = showAttachMenu,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                expandFrom = Alignment.Bottom
+            ) + fadeIn(tween(180)),
+            exit = shrinkVertically(
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Bottom
+            ) + fadeOut(tween(120))
+        ) {
             AttachmentMenu(
                 onPhoto = {
                     showAttachMenu = false
@@ -624,32 +701,41 @@ internal fun ConversationScreen(
                 }
             )
         }
-        actionMessage?.let { selected ->
-            MessageActionsSheet(
-                message = selected,
-                onReply = {
-                    replyTo = selected
-                    actionMessage = null
-                },
-                onReact = { reaction ->
-                    actionMessage = null
-                    actionError = null
-                    if (!onReactMessage(chat.id, selected.id, reaction)) {
-                        actionError = "Engine is not connected"
-                    }
-                },
-                onForward = {
-                    actionMessage = null
-                    forwardingMessage = selected
-                    actionError = null
-                },
-                onDelete = {
-                    actionMessage = null
-                    deletingMessage = selected
-                    actionError = null
-                },
-                onDismiss = { actionMessage = null }
-            )
+        AnimatedContent(
+            targetState = actionMessage,
+            transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(200))) togetherWith
+                    (fadeOut(tween(130)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)))
+            },
+            label = "messageActions"
+        ) { selected ->
+            if (selected != null) {
+                MessageActionsSheet(
+                    message = selected,
+                    onReply = {
+                        replyTo = selected
+                        actionMessage = null
+                    },
+                    onReact = { reaction ->
+                        actionMessage = null
+                        actionError = null
+                        if (!onReactMessage(chat.id, selected.id, reaction)) {
+                            actionError = "Engine is not connected"
+                        }
+                    },
+                    onForward = {
+                        actionMessage = null
+                        forwardingMessage = selected
+                        actionError = null
+                    },
+                    onDelete = {
+                        actionMessage = null
+                        deletingMessage = selected
+                        actionError = null
+                    },
+                    onDismiss = { actionMessage = null }
+                )
+            }
         }
         Surface(
             modifier = Modifier
@@ -660,147 +746,191 @@ internal fun ConversationScreen(
             border = BorderStroke(1.dp, Line),
             shadowElevation = 8.dp
         ) {
-            Column {
-                replyTo?.let { replied ->
-                    ReplyPreview(
-                        message = replied,
-                        onCancel = { replyTo = null }
+            Column(
+                modifier = Modifier.animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow
                     )
+                )
+            ) {
+                AnimatedContent(
+                    targetState = replyTo,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 }) togetherWith
+                            (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
+                    },
+                    label = "replyPreview"
+                ) { replied ->
+                    if (replied != null) {
+                        ReplyPreview(
+                            message = replied,
+                            onCancel = { replyTo = null }
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                IconTile(
-                    imageVector = Icons.Rounded.EmojiEmotions,
-                    contentDescription = "Emoji",
-                    onClick = {
-                        showEmojiPicker = !showEmojiPicker
-                        showAttachMenu = false
-                    },
-                    size = 34.dp,
-                    corner = 12.dp,
-                    container = if (showEmojiPicker) Mint else Color.Transparent,
-                    tint = if (showEmojiPicker) Green else Muted,
-                    iconSize = 18.dp
-                )
-                IconTile(
-                    imageVector = Icons.Rounded.AttachFile,
-                    contentDescription = "Attach",
-                    onClick = {
-                        showAttachMenu = !showAttachMenu
-                        showEmojiPicker = false
-                    },
-                    size = 34.dp,
-                    corner = 12.dp,
-                    container = if (showAttachMenu) Mint else Color.Transparent,
-                    tint = if (showAttachMenu) Green else Muted,
-                    iconSize = 18.dp
-                )
-                if (recorder != null) {
-                    Row(
+                    IconTile(
+                        imageVector = Icons.Rounded.EmojiEmotions,
+                        contentDescription = "Emoji",
+                        onClick = {
+                            showEmojiPicker = !showEmojiPicker
+                            showAttachMenu = false
+                        },
+                        modifier = Modifier.pressScale(pressedScale = 0.92f),
+                        size = 34.dp,
+                        corner = 12.dp,
+                        container = if (showEmojiPicker) Mint else Color.Transparent,
+                        tint = if (showEmojiPicker) Green else Muted,
+                        iconSize = 18.dp
+                    )
+                    IconTile(
+                        imageVector = Icons.Rounded.AttachFile,
+                        contentDescription = "Attach",
+                        onClick = {
+                            showAttachMenu = !showAttachMenu
+                            showEmojiPicker = false
+                        },
+                        modifier = Modifier.pressScale(pressedScale = 0.92f),
+                        size = 34.dp,
+                        corner = 12.dp,
+                        container = if (showAttachMenu) Mint else Color.Transparent,
+                        tint = if (showAttachMenu) Green else Muted,
+                        iconSize = 18.dp
+                    )
+                    AnimatedContent(
+                        targetState = recorder != null,
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Coral)
-                        )
-                        Text(
-                            text = "Recording ${formatDuration(recordingSeconds)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Ink
-                        )
-                        Text(
-                            text = "Tap stop to send",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Muted
-                        )
-                    }
-                } else {
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        modifier = Modifier.weight(1f),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink),
-                        maxLines = 4,
-                        cursorBrush = SolidColor(Green),
-                        decorationBox = { inner ->
-                            if (draft.isBlank()) {
+                        transitionSpec = {
+                            (fadeIn(tween(170)) + slideInVertically(tween(190)) { it / 4 }) togetherWith
+                                (fadeOut(tween(110)) + slideOutVertically(tween(130)) { -it / 4 })
+                        },
+                        label = "inputMode"
+                    ) { recording ->
+                        if (recording) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RecordingPulseDot()
                                 Text(
-                                    text = "Message",
+                                    text = "Recording ${formatDuration(recordingSeconds)}",
                                     style = MaterialTheme.typography.bodyMedium,
+                                    color = Ink
+                                )
+                                Text(
+                                    text = "Tap stop to send",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = Muted
                                 )
                             }
-                            inner()
+                        } else {
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink),
+                                maxLines = 4,
+                                cursorBrush = SolidColor(Green),
+                                decorationBox = { inner ->
+                                    if (draft.isBlank()) {
+                                        Text(
+                                            text = "Message",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Muted
+                                        )
+                                    }
+                                    inner()
+                                }
+                            )
                         }
-                    )
-                }
-                if (sending || mediaSending) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Green,
-                        strokeWidth = 2.dp
-                    )
-                }
-                if (draft.isNotBlank() && recorder == null) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(if (!sending && !mediaSending) Green else PaperDeep)
-                            .clickable(enabled = !sending && !mediaSending) {
-                                val text = draft.trim()
-                                if (text.isEmpty()) return@clickable
-                                sendError = null
-                                mediaSendError = null
-                                val requestId = onSendText(chat.id, text, replyTo?.id)
-                                if (requestId != null) {
-                                    pendingTextRequestId = requestId
-                                    sending = true
-                                    draft = ""
-                                    replyTo = null
-                                } else {
-                                    sendError = "Engine is not connected"
-                                }
-                            },
-                        contentAlignment = Alignment.Center
+                    }
+                    AnimatedVisibility(
+                        visible = sending || mediaSending,
+                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.8f),
+                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send",
-                            tint = if (!sending && !mediaSending) Color.White else Muted,
-                            modifier = Modifier.size(18.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Green,
+                            strokeWidth = 2.dp
                         )
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(if (recorder != null) Coral else PaperDeep)
-                            .clickable(enabled = !sending && !mediaSending) {
-                                if (recorder != null) {
-                                    stopVoiceRecording()
-                                } else {
-                                    requestVoiceRecording()
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (recorder != null) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (recorder != null) "Stop recording" else "Record voice note",
-                            tint = if (recorder != null) Color.White else Muted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    AnimatedContent(
+                        targetState = draft.isNotBlank() && recorder == null,
+                        transitionSpec = {
+                            (fadeIn(tween(150)) + scaleIn(initialScale = 0.8f)) togetherWith
+                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+                        },
+                        label = "sendOrMic"
+                    ) { showSend ->
+                        if (showSend) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .pressScale(
+                                        enabled = !sending && !mediaSending,
+                                        pressedScale = 0.9f
+                                    )
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(if (!sending && !mediaSending) Green else PaperDeep)
+                                    .clickable(enabled = !sending && !mediaSending) {
+                                        val text = draft.trim()
+                                        if (text.isEmpty()) return@clickable
+                                        sendError = null
+                                        mediaSendError = null
+                                        val requestId = onSendText(chat.id, text, replyTo?.id)
+                                        if (requestId != null) {
+                                            pendingTextRequestId = requestId
+                                            sending = true
+                                            draft = ""
+                                            replyTo = null
+                                        } else {
+                                            sendError = "Engine is not connected"
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send",
+                                    tint = if (!sending && !mediaSending) Color.White else Muted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .pressScale(
+                                        enabled = !sending && !mediaSending,
+                                        pressedScale = 0.9f
+                                    )
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(if (recorder != null) Coral else PaperDeep)
+                                    .clickable(enabled = !sending && !mediaSending) {
+                                        if (recorder != null) {
+                                            stopVoiceRecording()
+                                        } else {
+                                            requestVoiceRecording()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (recorder != null) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = if (recorder != null) "Stop recording" else "Record voice note",
+                                    tint = if (recorder != null) Color.White else Muted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
-                }
                 }
             }
         }
@@ -926,6 +1056,7 @@ private fun ReplyPreview(
             imageVector = Icons.Rounded.Close,
             contentDescription = "Cancel reply",
             onClick = onCancel,
+            modifier = Modifier.pressScale(pressedScale = 0.9f),
             size = 28.dp,
             corner = 9.dp,
             container = Color.Transparent,
@@ -933,6 +1064,27 @@ private fun ReplyPreview(
             iconSize = 15.dp
         )
     }
+}
+
+@Composable
+private fun RecordingPulseDot() {
+    val transition = rememberInfiniteTransition(label = "recordingPulse")
+    val pulse by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "recordingDotAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = pulse }
+            .clip(CircleShape)
+            .background(Coral)
+    )
 }
 
 @Composable
@@ -978,6 +1130,7 @@ private fun MessageActionsSheet(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close actions",
                     onClick = onDismiss,
+                    modifier = Modifier.pressScale(pressedScale = 0.9f),
                     size = 30.dp,
                     corner = 10.dp,
                     container = Color.Transparent,
@@ -996,6 +1149,7 @@ private fun MessageActionsSheet(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
+                            .pressScale(pressedScale = 0.82f)
                             .clip(CircleShape)
                             .clickable { onReact(emoji) },
                         contentAlignment = Alignment.Center
@@ -1005,6 +1159,7 @@ private fun MessageActionsSheet(
                 }
                 Box(
                     modifier = Modifier
+                        .pressScale(pressedScale = 0.92f)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onReact("") }
                         .padding(horizontal = 7.dp, vertical = 6.dp),
@@ -1056,6 +1211,11 @@ private fun ForwardPickerDialog(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
+            modifier = Modifier.enterAppear(
+                scaleFrom = 0.92f,
+                slideYFrom = 12.dp,
+                durationMillis = 220
+            ),
             shape = RoundedCornerShape(24.dp),
             color = Paper,
             border = BorderStroke(1.dp, Line),
@@ -1080,6 +1240,7 @@ private fun ForwardPickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .pressScale(pressedScale = 0.98f)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { onPick(target) }
                                     .padding(horizontal = 8.dp, vertical = 7.dp),
@@ -1121,6 +1282,7 @@ private fun ForwardPickerDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .pressScale(pressedScale = 0.97f)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onDismiss)
                         .padding(vertical = 10.dp),
@@ -1146,6 +1308,11 @@ private fun DeleteMessageDialog(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
+            modifier = Modifier.enterAppear(
+                scaleFrom = 0.92f,
+                slideYFrom = 12.dp,
+                durationMillis = 220
+            ),
             shape = RoundedCornerShape(24.dp),
             color = Paper,
             border = BorderStroke(1.dp, Line),
@@ -1199,6 +1366,7 @@ private fun DialogAction(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(pressedScale = 0.98f)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 12.dp)
@@ -1242,6 +1410,7 @@ private fun EmojiPickerPanel(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close emoji picker",
                     onClick = onClose,
+                    modifier = Modifier.pressScale(pressedScale = 0.9f),
                     size = 30.dp,
                     corner = 10.dp,
                     container = Color.Transparent,
@@ -1318,6 +1487,7 @@ private fun AttachmentChoice(
 ) {
     Column(
         modifier = Modifier
+            .pressScale(pressedScale = 0.92f)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 4.dp),
@@ -1355,7 +1525,9 @@ private fun MessageBubble(
     mediaError: String?,
     onOpenMedia: (MessageEntity, String) -> Unit,
     onDownload: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onReply: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isMedia = isMediaMessage(message.type)
     val thumbnail by produceState<ImageBitmap?>(
@@ -1398,22 +1570,77 @@ private fun MessageBubble(
     } else {
         RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomStart = 6.dp, bottomEnd = 19.dp)
     }
+    val swipeState = rememberSwipeToReplyState()
+    val haptics = rememberMotionHaptics()
+    val swipeDirection = if (message.fromMe) -1f else 1f
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .enterAppear(
+                scaleFrom = 0.98f,
+                slideYFrom = 10.dp,
+                durationMillis = 220
+            )
     ) {
+        Box(
+            modifier = Modifier
+                .align(if (message.fromMe) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(
+                    start = if (message.fromMe) 0.dp else 8.dp,
+                    end = if (message.fromMe) 8.dp else 0.dp
+                )
+                .size(30.dp)
+                .graphicsLayer {
+                    val p = swipeState.progress
+                    alpha = p
+                    val s = 0.6f + 0.4f * p
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(CircleShape)
+                .background(Green.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Reply,
+                contentDescription = "Reply",
+                tint = Green,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .swipeToReply(
+                    state = swipeState,
+                    direction = swipeDirection,
+                    onReply = onReply
+                ),
+            horizontalArrangement = if (message.fromMe) Arrangement.End else Arrangement.Start
+        ) {
         Surface(
-            modifier = Modifier.combinedClickable(
-                onClick = {},
-                onLongClick = onLongPress
-            ),
+            modifier = Modifier
+                .pressScale(pressedScale = 0.985f)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptics.press()
+                        onLongPress()
+                    }
+                ),
             color = if (message.fromMe) Mint else Card,
             shape = shape,
             shadowElevation = 1.dp
         ) {
             Column(
                 modifier = Modifier
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = 0.82f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
                     .padding(horizontal = 10.dp, vertical = 7.dp)
                     .widthIn(max = 290.dp)
             ) {
@@ -1428,6 +1655,7 @@ private fun MessageBubble(
                     image != null -> {
                         Box(
                             modifier = Modifier
+                                .pressScale(pressedScale = 0.97f)
                                 .clip(RoundedCornerShape(15.dp))
                                 .combinedClickable(
                                     enabled = true,
@@ -1438,7 +1666,10 @@ private fun MessageBubble(
                                             onDownload()
                                         }
                                     },
-                                    onLongClick = onLongPress
+                                    onLongClick = {
+                                        haptics.press()
+                                        onLongPress()
+                                    }
                                 )
                         ) {
                             Image(
@@ -1537,6 +1768,7 @@ private fun MessageBubble(
                 }
             }
         }
+        }
     }
 }
 
@@ -1553,6 +1785,7 @@ private fun AudioBubble(
     val ready = path.isNotBlank()
     var playing by remember(message.id) { mutableStateOf(false) }
     var player by remember(message.id) { mutableStateOf<MediaPlayer?>(null) }
+    val haptics = rememberMotionHaptics()
 
     fun stop() {
         player?.let {
@@ -1577,6 +1810,7 @@ private fun AudioBubble(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(pressedScale = 0.98f)
             .clip(RoundedCornerShape(15.dp))
             .combinedClickable(
                 enabled = true,
@@ -1607,7 +1841,10 @@ private fun AudioBubble(
                         stop()
                     }
                 },
-                onLongClick = onLongPress
+                onLongClick = {
+                    haptics.press()
+                    onLongPress()
+                }
             ),
         shape = RoundedCornerShape(15.dp),
         color = if (message.fromMe) Color.White.copy(alpha = 0.58f) else PaperDeep
@@ -1677,6 +1914,7 @@ private fun MediaPlaceholder(
     onLongPress: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = rememberMotionHaptics()
     val downloaded = !mediaPath.isNullOrBlank()
     val details = buildList {
         if (message.mediaDuration > 0) add(formatDuration(message.mediaDuration))
@@ -1692,6 +1930,7 @@ private fun MediaPlaceholder(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .pressScale(pressedScale = 0.98f)
             .clip(RoundedCornerShape(15.dp))
             .combinedClickable(
                 enabled = true,
@@ -1702,7 +1941,10 @@ private fun MediaPlaceholder(
                         onDownload()
                     }
                 },
-                onLongClick = onLongPress
+                onLongClick = {
+                    haptics.press()
+                    onLongPress()
+                }
             ),
         shape = RoundedCornerShape(15.dp),
         color = if (message.fromMe) Color.White.copy(alpha = 0.58f) else PaperDeep

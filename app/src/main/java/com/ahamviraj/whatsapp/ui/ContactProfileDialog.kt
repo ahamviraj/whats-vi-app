@@ -56,6 +56,7 @@ internal fun ContactProfileDialog(
         }
     )
     val about = chat.about.trim()
+    val dismissState = rememberSwipeDismissState()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -67,7 +68,20 @@ internal fun ContactProfileDialog(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .enterAppear(
+                        scaleFrom = 0.92f,
+                        slideYFrom = 16.dp,
+                        durationMillis = 240
+                    )
+                    .swipeDownToDismiss(
+                        state = dismissState,
+                        threshold = 96.dp,
+                        dismissAlpha = 0.25f,
+                        dismissScale = 0.9f,
+                        onDismiss = onDismiss
+                    ),
                 shape = RoundedCornerShape(28.dp),
                 color = Paper,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
@@ -92,6 +106,7 @@ internal fun ContactProfileDialog(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close profile",
                             onClick = onDismiss,
+                            modifier = Modifier.pressScale(pressedScale = 0.9f),
                             container = Card,
                             tint = Ink
                         )
@@ -150,7 +165,9 @@ internal fun ContactProfileDialog(
                     PrimaryAction(
                         text = if (chat.isGroup) "Open group" else "Open chat",
                         onClick = onOpenChat,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pressScale(pressedScale = 0.97f),
                         icon = Icons.Rounded.ChatBubble
                     )
                 }

@@ -1,5 +1,11 @@
 package com.ahamviraj.whatsapp.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,6 +83,7 @@ internal fun DiagnosticsScreen(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
                     onClick = onBack,
+                    modifier = Modifier.pressScale(pressedScale = 0.9f),
                     container = Color.White.copy(alpha = 0.07f),
                     tint = Color.White,
                     size = 36.dp,
@@ -100,6 +107,11 @@ internal fun DiagnosticsScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .enterAppear(
+                        scaleFrom = 0.97f,
+                        slideYFrom = 10.dp,
+                        durationMillis = 260
+                    )
                     .clip(RoundedCornerShape(26.dp))
                     .background(
                         Brush.linearGradient(
@@ -117,15 +129,23 @@ internal fun DiagnosticsScreen(
                         .background(Color(0xFF2FCB8A).copy(alpha = 0.16f))
                 )
                 Column {
-                    Text(
-                        text = when {
+                    AnimatedContent(
+                        targetState = when {
                             active -> "WhatsApp Web is connected"
                             engineState.state == "stopped" -> "Engine is stopped"
                             else -> "Connecting to WhatsApp Web"
                         },
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
-                    )
+                        transitionSpec = {
+                            fadeIn(tween(200)) togetherWith fadeOut(tween(120))
+                        },
+                        label = "engineHeadline"
+                    ) { headline ->
+                        Text(
+                            text = headline,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = if (active) {
@@ -248,7 +268,9 @@ internal fun DiagnosticsScreen(
         item {
             Surface(
                 onClick = onOpenRawWeb,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressScale(pressedScale = 0.985f),
                 shape = RoundedCornerShape(20.dp),
                 color = Color(0xFF16231F),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
@@ -382,7 +404,7 @@ private fun DiagCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.animateContentSize(animationSpec = tween(200)),
         shape = RoundedCornerShape(18.dp),
         color = Color.White.copy(alpha = 0.055f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f))
@@ -394,13 +416,21 @@ private fun DiagCard(
                 color = Color.White.copy(alpha = 0.44f)
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(110))
+                },
+                label = "diagCardValue"
+            ) { animatedValue ->
+                Text(
+                    text = animatedValue,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = sub,
                 style = MaterialTheme.typography.labelSmall,
@@ -452,7 +482,9 @@ private fun DarkAction(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(44.dp),
+        modifier = modifier
+            .height(44.dp)
+            .pressScale(pressedScale = 0.96f),
         shape = RoundedCornerShape(14.dp),
         color = if (primary) Color(0xFF2FCB8A) else Color.White.copy(alpha = 0.07f),
         contentColor = if (primary) Color(0xFF06251B) else Color.White,

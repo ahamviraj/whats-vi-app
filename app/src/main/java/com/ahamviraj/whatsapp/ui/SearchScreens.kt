@@ -1,5 +1,18 @@
 package com.ahamviraj.whatsapp.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -128,7 +141,11 @@ internal fun SearchScreen(
                 color = Ink,
                 modifier = Modifier.weight(1f)
             )
-            if (query.isNotBlank()) {
+            AnimatedVisibility(
+                visible = query.isNotBlank(),
+                enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.9f),
+                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.92f)
+            ) {
                 StatusPill(
                     active = true,
                     label = "${filteredResults.size} FOUND"
@@ -182,11 +199,16 @@ internal fun SearchScreen(
                         inner()
                     }
                 )
-                if (query.isNotBlank()) {
+                AnimatedVisibility(
+                    visible = query.isNotBlank(),
+                    enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.8f),
+                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
+                ) {
                     IconTile(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Clear search",
                         onClick = { onQueryChange("") },
+                        modifier = Modifier.pressScale(pressedScale = 0.88f),
                         size = 28.dp,
                         corner = 10.dp,
                         container = PaperDeep,
@@ -208,22 +230,36 @@ internal fun SearchScreen(
                 BrandChip(
                     label = filter,
                     selected = kindFilter == filter,
-                    onClick = { kindFilter = filter }
+                    onClick = { kindFilter = filter },
+                    modifier = Modifier.pressScale(pressedScale = 0.94f)
                 )
             }
         }
 
-        Box(
+        val contentState = when {
+            query.isBlank() -> SearchContentState.Suggestions
+            loading && filteredResults.isEmpty() -> SearchContentState.Loading
+            filteredResults.isEmpty() -> SearchContentState.Empty
+            else -> SearchContentState.Results
+        }
+        AnimatedContent(
+            targetState = contentState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-        ) {
-            when {
-                query.isBlank() -> SearchSuggestions(
+                .fillMaxWidth(),
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 18 }) togetherWith
+                    (fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 28 }) using
+                    SizeTransform(clip = false)
+            },
+            label = "searchContent"
+        ) { state ->
+            when (state) {
+                SearchContentState.Suggestions -> SearchSuggestions(
                     chats = chats,
                     onOpenChat = onOpenChat
                 )
-                loading && filteredResults.isEmpty() -> Box(
+                SearchContentState.Loading -> Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
@@ -241,7 +277,7 @@ internal fun SearchScreen(
                         )
                     }
                 }
-                filteredResults.isEmpty() -> Column(
+                SearchContentState.Empty -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 32.dp, vertical = 42.dp),
@@ -261,7 +297,7 @@ internal fun SearchScreen(
                         textAlign = TextAlign.Center
                     )
                 }
-                else -> LazyColumn(
+                SearchContentState.Results -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -279,6 +315,14 @@ internal fun SearchScreen(
                         SearchResultCard(
                             result = result,
                             query = query.trim(),
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(220),
+                                placementSpec = spring(
+                                    dampingRatio = 0.82f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                fadeOutSpec = tween(150)
+                            ),
                             onClick = { onOpenChat(result.chatId) }
                         )
                     }
@@ -308,6 +352,13 @@ internal fun SearchScreen(
     }
 }
 
+private enum class SearchContentState {
+    Suggestions,
+    Loading,
+    Empty,
+    Results
+}
+
 @Composable
 private fun SearchSuggestions(chats: List<ChatEntity>, onOpenChat: (String) -> Unit) {
     LazyColumn(
@@ -328,6 +379,7 @@ private fun SearchSuggestions(chats: List<ChatEntity>, onOpenChat: (String) -> U
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .enterAppear(slideYFrom = 8.dp, durationMillis = 220)
                         .padding(vertical = 36.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -346,14 +398,32 @@ private fun SearchSuggestions(chats: List<ChatEntity>, onOpenChat: (String) -> U
             }
         } else {
             items(chats.take(6), key = { it.id }) { chat ->
-                ChatRowCard(chat = chat, pinned = false, onClick = { onOpenChat(chat.id) })
+                Box(
+                    modifier = Modifier
+                        .animateItem(
+                            fadeInSpec = tween(220),
+                            placementSpec = spring(
+                                dampingRatio = 0.82f,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            fadeOutSpec = tween(150)
+                        )
+                        .pressScale(pressedScale = 0.98f)
+                ) {
+                    ChatRowCard(chat = chat, pinned = false, onClick = { onOpenChat(chat.id) })
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SearchResultCard(result: SearchResult, query: String, onClick: () -> Unit) {
+private fun SearchResultCard(
+    result: SearchResult,
+    query: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val title = result.chatName.ifBlank { result.chatId }
     val snippet = when {
         result.kind == SearchResultKind.CHAT -> {
@@ -365,7 +435,10 @@ private fun SearchResultCard(result: SearchResult, query: String, onClick: () ->
     val preview = if (result.fromMe) "You: $snippet" else snippet
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(pressedScale = 0.98f)
+            .enterAppear(slideYFrom = 10.dp, durationMillis = 240),
         shape = RoundedCornerShape(22.dp),
         color = Card,
         border = BorderStroke(1.dp, Line),

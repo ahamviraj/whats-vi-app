@@ -1,5 +1,12 @@
 package com.ahamviraj.whatsapp.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -132,7 +139,12 @@ internal fun LinkDeviceScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 20.dp),
+                .padding(top = 20.dp)
+                .enterAppear(
+                    scaleFrom = 0.96f,
+                    slideYFrom = 14.dp,
+                    durationMillis = 280
+                ),
             shape = RoundedCornerShape(28.dp),
             color = Card.copy(alpha = 0.82f),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f)),
@@ -150,22 +162,31 @@ internal fun LinkDeviceScreen(
                         modifier = Modifier.padding(12.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (qrBitmap != null) {
-                            Image(
-                                bitmap = qrBitmap,
-                                contentDescription = "WhatsApp login QR code",
-                                modifier = Modifier.size(210.dp)
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.size(210.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    color = Green,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(30.dp)
+                        AnimatedContent(
+                            targetState = qrBitmap,
+                            transitionSpec = {
+                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.94f)) togetherWith
+                                    (fadeOut(tween(140)) + scaleOut(targetScale = 0.96f))
+                            },
+                            label = "qrCode"
+                        ) { qr ->
+                            if (qr != null) {
+                                Image(
+                                    bitmap = qr,
+                                    contentDescription = "WhatsApp login QR code",
+                                    modifier = Modifier.size(210.dp)
                                 )
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(210.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Green,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -205,6 +226,11 @@ internal fun LinkDeviceScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 18.dp)
+                .enterAppear(
+                    slideYFrom = 8.dp,
+                    durationMillis = 260,
+                    delayMillis = 220
+                )
                 .clip(RoundedCornerShape(16.dp))
                 .background(Green.copy(alpha = 0.07f))
                 .padding(horizontal = 13.dp, vertical = 11.dp),
@@ -239,6 +265,12 @@ internal fun LinkDeviceScreen(
 @Composable
 private fun LinkStep(number: Int, text: String) {
     Row(
+        modifier = Modifier.enterAppear(
+            scaleFrom = 0.98f,
+            slideYFrom = 8.dp,
+            durationMillis = 240,
+            delayMillis = (number - 1) * 70
+        ),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
@@ -309,6 +341,11 @@ internal fun WelcomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 30.dp)
+                .enterAppear(
+                    scaleFrom = 0.96f,
+                    slideYFrom = 16.dp,
+                    durationMillis = 300
+                )
                 .clip(RoundedCornerShape(30.dp))
                 .background(
                     Brush.linearGradient(
@@ -363,21 +400,39 @@ internal fun WelcomeScreen(
                 .padding(top = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            StatCard(
-                value = formatCount(engineState.chatCount),
-                label = "Chats",
-                modifier = Modifier.weight(1f)
-            )
-            StatCard(
-                value = formatCount(engineState.messageCount),
-                label = "Messages",
-                modifier = Modifier.weight(1f)
-            )
-            StatCard(
-                value = if (engineState.storeReady) "Ready" else "—",
-                label = "Store",
-                modifier = Modifier.weight(1f)
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .enterAppear(slideYFrom = 10.dp, durationMillis = 260, delayMillis = 90)
+            ) {
+                StatCard(
+                    value = formatCount(engineState.chatCount),
+                    label = "Chats",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .enterAppear(slideYFrom = 10.dp, durationMillis = 260, delayMillis = 150)
+            ) {
+                StatCard(
+                    value = formatCount(engineState.messageCount),
+                    label = "Messages",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .enterAppear(slideYFrom = 10.dp, durationMillis = 260, delayMillis = 210)
+            ) {
+                StatCard(
+                    value = if (engineState.storeReady) "Ready" else "—",
+                    label = "Store",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         Spacer(Modifier.height(22.dp))
@@ -385,19 +440,25 @@ internal fun WelcomeScreen(
             text = if (engineState.state == "starting") "Starting engine…" else "Start engine",
             onClick = onStartEngine,
             enabled = engineState.state != "starting",
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressScale(pressedScale = 0.97f)
         )
         Spacer(Modifier.height(9.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             SecondaryAction(
                 text = "Stop",
                 onClick = onStopEngine,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .pressScale(pressedScale = 0.97f)
             )
             SecondaryAction(
                 text = "Sync now",
                 onClick = onSyncNow,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .pressScale(pressedScale = 0.97f)
             )
         }
         Spacer(Modifier.height(18.dp))
@@ -421,6 +482,11 @@ internal fun LinkedEmptyScreen(engineState: EngineUiState) {
                 Brush.verticalGradient(
                     listOf(Mint.copy(alpha = 0.58f), Paper)
                 )
+            )
+            .enterAppear(
+                scaleFrom = 0.96f,
+                slideYFrom = 10.dp,
+                durationMillis = 300
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -466,7 +532,12 @@ internal fun OpeningChatScreen(chatId: String, onSyncChat: (String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Paper),
+            .background(Paper)
+            .enterAppear(
+                scaleFrom = 0.96f,
+                slideYFrom = 8.dp,
+                durationMillis = 240
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

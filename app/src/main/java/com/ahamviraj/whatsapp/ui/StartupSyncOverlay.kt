@@ -1,5 +1,16 @@
 package com.ahamviraj.whatsapp.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +34,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,15 +63,36 @@ internal fun StartupSyncOverlay(
     elapsedMs: Long,
     onSkip: () -> Unit
 ) {
+    var entered by remember { mutableStateOf(false) }
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (entered) 0.38f else 0f,
+        animationSpec = tween(240),
+        label = "startupScrim"
+    )
+    LaunchedEffect(Unit) {
+        entered = true
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.38f))
+            .background(Color.Black.copy(alpha = scrimAlpha))
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.widthIn(max = 360.dp),
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+                .enterAppear(
+                    scaleFrom = 0.92f,
+                    slideYFrom = 16.dp,
+                    durationMillis = 260
+                ),
             shape = RoundedCornerShape(28.dp),
             color = Paper,
             shadowElevation = 24.dp
@@ -87,49 +124,82 @@ internal fun StartupSyncOverlay(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Text(
-                    text = if (online) "Syncing WhatsApp" else "You're offline",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Ink,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
+                AnimatedContent(
+                    targetState = online,
+                    transitionSpec = {
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(120))
+                    },
+                    label = "startupTitle"
+                ) { isOnline ->
+                    Text(
+                        text = if (isOnline) "Syncing WhatsApp" else "You're offline",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Ink,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Spacer(Modifier.height(7.dp))
-                Text(
-                    text = statusText(online, storeReady, elapsedMs),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Muted,
-                    textAlign = TextAlign.Center
-                )
+                AnimatedContent(
+                    targetState = statusText(online, storeReady, elapsedMs),
+                    transitionSpec = {
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(120))
+                    },
+                    label = "startupStatus"
+                ) { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Muted,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (online && !storeReady) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Green,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            tint = Green,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    AnimatedContent(
+                        targetState = online && !storeReady,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.8f)) togetherWith
+                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+                        },
+                        label = "startupIndicator"
+                    ) { syncing ->
+                        if (syncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Green,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = null,
+                                tint = Green,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                    Text(
-                        text = when {
+                    AnimatedContent(
+                        targetState = when {
                             !online -> "Cached chats are available."
                             storeReady -> "Connected securely."
                             elapsedMs < 8_000L -> "Loading your chats…"
                             else -> "Still syncing your chats…"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Muted
-                    )
+                        transitionSpec = {
+                            fadeIn(tween(200)) togetherWith fadeOut(tween(120))
+                        },
+                        label = "startupDetail"
+                    ) { detail ->
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Surface(
@@ -147,7 +217,10 @@ internal fun StartupSyncOverlay(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                TextButton(onClick = onSkip) {
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier.pressScale(pressedScale = 0.94f)
+                ) {
                     Text(
                         text = if (online && !storeReady) "Skip for now" else "Continue",
                         color = Green,
