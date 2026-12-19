@@ -384,13 +384,32 @@ internal object StoreScript {
             });
           }
 
-          function downloadMedia(chatId, messageId, requestId) {
+          function findStatusMessage(cols, messageId) {
+            try {
+              var arr = cols.Status ? cols.Status.getModelsArray() || [] : [];
+              for (var i = 0; i < arr.length; i++) {
+                var status = arr[i];
+                var msgs = status && status.msgs && status.msgs.getModelsArray
+                  ? status.msgs.getModelsArray() : [];
+                for (var j = 0; j < msgs.length; j++) {
+                  if (str(msgs[j].id) === messageId) { return msgs[j]; }
+                }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          async function downloadMedia(chatId, messageId, requestId) {
             var cols = window.__WAVI_COLS__;
             if (!cols) {
               mediaError(chatId, messageId, requestId, 'store not ready');
               return;
             }
-            var msg = findMessage(cols, chatId, messageId);
+            var msg = findStatusMessage(cols, messageId) ||
+              findMessage(cols, chatId, messageId);
+            if (!msg) {
+              try { msg = await findMessageAny(cols, chatId, messageId); } catch (e) {}
+            }
             if (!msg) {
               mediaError(chatId, messageId, requestId, 'message not found');
               return;
@@ -410,8 +429,9 @@ internal object StoreScript {
               mediaError(chatId, messageId, requestId, 'unsupported media');
               return;
             }
+            var md = msg.mediaData || msg.__x_mediaData || {};
             var ci = mediaContentInfo(msg);
-            var mime = str(msg.mimetype) || str(ci.mimetype);
+            var mime = str(msg.mimetype) || str(md.mimetype) || str(ci.mimetype);
             if (!mime && type === 'image') { mime = 'image/jpeg'; }
             mime = mime || 'application/octet-stream';
             var qpl = null;
@@ -440,14 +460,15 @@ internal object StoreScript {
               messageId: messageId,
               requestId: requestId,
               mimeType: mime,
-              size: Number(msg.size || ci.size || 0)
+              size: Number(msg.size || md.size || ci.size || 0)
             });
             try {
               dm.downloadAndMaybeDecrypt({
-                directPath: str(msg.directPath) || str(ci.directPath),
-                encFilehash: str(msg.encFilehash) || str(ci.encFilehash),
-                filehash: str(msg.filehash) || str(ci.filehash),
-                mediaKey: str(msg.mediaKey) || str(ci.mediaKey),
+                directPath: str(msg.directPath) || str(md.directPath) || str(ci.directPath),
+                encFilehash: str(msg.encFilehash) || str(md.encFilehash) ||
+                  str(ci.encFilehash),
+                filehash: str(msg.filehash) || str(md.filehash) || str(ci.filehash),
+                mediaKey: str(msg.mediaKey) || str(md.mediaKey) || str(ci.mediaKey),
                 mimetype: mime,
                 type: mediaType,
                 signal: new AbortController().signal,
@@ -1245,12 +1266,20 @@ internal object StoreScript {
               var raw = typeof msg.viewed === 'function' ? msg.viewed() : msg.viewed;
               viewed = raw === true;
             } catch (e) {}
+            var md = msg.mediaData || msg.__x_mediaData || {};
+            var ci = mediaContentInfo(msg);
             return {
               id: str(msg.id),
+              chatId: str(msg.id && msg.id.remote) || 'status@broadcast',
               type: type,
               text: text,
               preview: preview,
               caption: caption,
+              mimeType: str(msg.mimetype) || str(md.mimetype) || str(ci.mimetype),
+              mediaWidth: Number(msg.width || md.width || ci.width || 0),
+              mediaHeight: Number(msg.height || md.height || ci.height || 0),
+              mediaDuration: Number(msg.duration || md.duration || ci.duration || 0),
+              mediaSize: Number(msg.size || md.size || ci.size || 0),
               timestamp: Number(msg.t) || 0,
               viewed: viewed
             };
@@ -1527,7 +1556,9 @@ internal object StoreScript {
 
           window.__WAVI_DOWNLOAD_MEDIA__ = function (chatId, messageId, requestId) {
             try {
-              downloadMedia(chatId, messageId, requestId);
+              downloadMedia(chatId, messageId, requestId).catch(function (e) {
+                mediaError(chatId, messageId, requestId, sendErrorText(e));
+              });
             } catch (e) {
               mediaError(chatId, messageId, requestId, sendErrorText(e));
             }

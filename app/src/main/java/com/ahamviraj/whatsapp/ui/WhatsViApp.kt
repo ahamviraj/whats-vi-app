@@ -288,12 +288,14 @@ fun WhatsViApp(
                     chats = chats,
                     statuses = statuses,
                     engineState = engineState,
+                    mediaResults = mediaResults,
                     notificationsAllowed = notificationsAllowed,
                     onOpenNotificationSettings = onOpenNotificationSettings,
                     onOpenSearch = { searchOpen = true },
                     onOpenChat = { selectedChatId = it },
                     onOpenProfile = { profileChatId = it.id },
-                    onOpenDiagnostics = { showDiagnostics = true }
+                    onOpenDiagnostics = { showDiagnostics = true },
+                    onDownloadMedia = onDownloadMedia
                 )
                 engineState.storeReady -> LinkedEmptyScreen(engineState)
                 else -> WelcomeScreen(
@@ -449,12 +451,14 @@ private fun ChatListScreen(
     chats: List<ChatEntity>,
     statuses: List<StatusEntity>,
     engineState: EngineUiState,
+    mediaResults: SharedFlow<MediaResult>,
     notificationsAllowed: Boolean,
     onOpenNotificationSettings: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (ChatEntity) -> Unit,
-    onOpenDiagnostics: () -> Unit
+    onOpenDiagnostics: () -> Unit,
+    onDownloadMedia: (String, String) -> String?
 ) {
     var filter by rememberSaveable { mutableStateOf("All") }
     var viewerStatusId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -684,6 +688,8 @@ private fun ChatListScreen(
         if (viewingStatus != null) {
             StatusViewerDialog(
                 status = viewingStatus,
+                mediaResults = mediaResults,
+                onDownloadMedia = onDownloadMedia,
                 onDismiss = { viewerStatusId = null }
             )
         }

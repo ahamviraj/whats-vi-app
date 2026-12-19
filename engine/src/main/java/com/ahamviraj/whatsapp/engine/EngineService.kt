@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -602,6 +603,8 @@ class EngineService : Service() {
                     "media-start" -> {
                         val start = StoreEventParser.parseMediaStart(obj)
                         if (start.messageId.isNotBlank() || start.requestId.isNotBlank()) {
+                            val key = StoreEventParser.mediaKey(start.messageId, start.requestId)
+                            mediaTransfers.remove(key)?.let(::discardTransfer)
                             if (start.size > MAX_MEDIA_BYTES) {
                                 broadcastMediaResult(
                                     start.messageId,
@@ -610,14 +613,18 @@ class EngineService : Service() {
                                     requestId = start.requestId
                                 )
                             } else {
-                                mediaTransfers[
-                                    StoreEventParser.mediaKey(start.messageId, start.requestId)
-                                ] = MediaTransfer(
+                                val dir = File(cacheDir, MEDIA_CACHE_DIR).apply { mkdirs() }
+                                val token = StoreEventParser.safeFileName(
+                                    start.requestId.ifBlank { System.nanoTime().toString() }
+                                ).ifBlank { "transfer" }
+                                val tempFile = File(dir, "tmp_$token.part")
+                                tempFile.delete()
+                                mediaTransfers[key] = MediaTransfer(
                                     messageId = start.messageId,
                                     requestId = start.requestId,
                                     mimeType = start.mimeType,
-                                    data = StringBuilder(),
-                                    maxChars = MAX_MEDIA_BASE64_CHARS
+                                    tempFile = tempFile,
+                                    maxBytes = MAX_MEDIA_BYTES
                                 )
                             }
                         }
@@ -627,13 +634,33 @@ class EngineService : Service() {
                         val key = StoreEventParser.mediaKey(chunk.messageId, chunk.requestId)
                         val transfer = mediaTransfers[key]
                         if (transfer != null) {
-                            transfer.data.append(chunk.data)
-                            if (transfer.data.length > transfer.maxChars) {
+                            try {
+                                val bytes = Base64.decode(chunk.data, Base64.DEFAULT)
+                                if (bytes.isNotEmpty() &&
+                                    transfer.bytes + bytes.size > transfer.maxBytes
+                                ) {
+                                    mediaTransfers.remove(key)
+                                    discardTransfer(transfer)
+                                    broadcastMediaResult(
+                                        chunk.messageId,
+                                        false,
+                                        error = "Media too large",
+                                        requestId = transfer.requestId
+                                    )
+                                } else if (bytes.isNotEmpty()) {
+                                    FileOutputStream(transfer.tempFile, true).use {
+                                        it.write(bytes)
+                                    }
+                                    transfer.bytes += bytes.size
+                                }
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Failed to write media chunk", t)
                                 mediaTransfers.remove(key)
+                                discardTransfer(transfer)
                                 broadcastMediaResult(
                                     chunk.messageId,
                                     false,
-                                    error = "Media too large",
+                                    error = "Media download failed",
                                     requestId = transfer.requestId
                                 )
                             }
@@ -656,6 +683,7 @@ class EngineService : Service() {
                         val transfer = mediaTransfers.remove(
                             StoreEventParser.mediaKey(error.messageId, error.requestId)
                         )
+                        transfer?.let(::discardTransfer)
                         broadcastMediaResult(
                             error.messageId,
                             false,
@@ -764,9 +792,11 @@ class EngineService : Service() {
 
     private fun finishMediaDownload(messageId: String, transfer: MediaTransfer) {
         try {
-            val bytes = Base64.decode(transfer.data.toString(), Base64.DEFAULT)
-            if (bytes.isEmpty()) {
+            val temp = transfer.tempFile
+            val total = if (temp.isFile) temp.length() else 0L
+            if (total <= 0L || transfer.bytes <= 0L) {
                 Log.w(TAG, "Empty media id=$messageId")
+                temp.delete()
                 broadcastMediaResult(
                     messageId,
                     false,
@@ -775,7 +805,8 @@ class EngineService : Service() {
                 )
                 return
             }
-            if (bytes.size > MAX_MEDIA_BYTES) {
+            if (total > MAX_MEDIA_BYTES) {
+                temp.delete()
                 broadcastMediaResult(
                     messageId,
                     false,
@@ -791,8 +822,12 @@ class EngineService : Service() {
             val name = StoreEventParser.safeFileName(messageId.ifBlank { transfer.messageId })
                 .ifBlank { "media" }
             val file = File(dir, "$name.$extension")
-            file.writeBytes(bytes)
-            Log.i(TAG, "Media saved id=$messageId bytes=${bytes.size}")
+            if (file.exists()) file.delete()
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+            Log.i(TAG, "Media saved id=$messageId bytes=$total")
             broadcastMediaResult(
                 messageId,
                 true,
@@ -801,6 +836,7 @@ class EngineService : Service() {
                 requestId = transfer.requestId
             )
         } catch (t: Throwable) {
+            discardTransfer(transfer)
             Log.w(TAG, "Failed to save media", t)
             broadcastMediaResult(
                 messageId,
@@ -808,6 +844,13 @@ class EngineService : Service() {
                 error = "Could not save media",
                 requestId = transfer.requestId
             )
+        }
+    }
+
+    private fun discardTransfer(transfer: MediaTransfer) {
+        try {
+            transfer.tempFile.delete()
+        } catch (_: Throwable) {
         }
     }
 
@@ -1193,6 +1236,8 @@ class EngineService : Service() {
         notificationsEnabledAt = 0L
         lastChatCount = 0
         lastMessageCount = 0
+        mediaTransfers.values.forEach(::discardTransfer)
+        mediaTransfers.clear()
         synchronized(notifiedMessageIds) { notifiedMessageIds.clear() }
         resetCallState()
         broadcastState()
@@ -1354,15 +1399,15 @@ class EngineService : Service() {
         val messageId: String,
         val requestId: String,
         val mimeType: String,
-        val data: StringBuilder,
-        val maxChars: Int
+        val tempFile: File,
+        val maxBytes: Long,
+        var bytes: Long = 0L
     )
 
     private companion object {
         const val TAG = "EngineService"
         const val MEDIA_CACHE_DIR = "media"
-        const val MAX_MEDIA_BYTES = 12L * 1024L * 1024L
-        val MAX_MEDIA_BASE64_CHARS = ((MAX_MEDIA_BYTES + 2) / 3 * 4 + 4096).toInt()
+        const val MAX_MEDIA_BYTES = 64L * 1024L * 1024L
         const val MAX_OUTGOING_MEDIA_BYTES = 100L * 1024L * 1024L
 
         /**

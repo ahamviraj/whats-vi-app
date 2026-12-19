@@ -17,16 +17,30 @@ import androidx.compose.ui.text.withStyle
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.ui.theme.Mint
 import com.ahamviraj.whatsapp.ui.theme.Ink
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Calendar
 import java.util.Date
 
+internal const val STATUS_BROADCAST_CHAT_ID = "status@broadcast"
+
 internal data class StatusItem(
     val id: String,
+    val chatId: String,
     val type: String,
     val text: String,
     val preview: String,
     val caption: String,
+    val mimeType: String,
+    val mediaDuration: Int,
+    val mediaWidth: Int,
+    val mediaHeight: Int,
+    val mediaSize: Long,
     val timestamp: Long,
     val viewed: Boolean
 )
@@ -39,10 +53,16 @@ internal fun parseStatusItems(json: String): List<StatusItem> = try {
             add(
                 StatusItem(
                     id = item.optString("id"),
+                    chatId = item.optString("chatId").ifBlank { STATUS_BROADCAST_CHAT_ID },
                     type = item.optString("type", "chat"),
                     text = item.optString("text"),
                     preview = item.optString("preview"),
                     caption = item.optString("caption"),
+                    mimeType = item.optString("mimeType"),
+                    mediaDuration = item.optInt("mediaDuration"),
+                    mediaWidth = item.optInt("mediaWidth"),
+                    mediaHeight = item.optInt("mediaHeight"),
+                    mediaSize = item.optLong("mediaSize"),
                     timestamp = item.optLong("timestamp"),
                     viewed = item.optBoolean("viewed")
                 )
@@ -52,6 +72,15 @@ internal fun parseStatusItems(json: String): List<StatusItem> = try {
 } catch (_: Throwable) {
     emptyList()
 }
+
+internal fun isStatusVideo(type: String): Boolean =
+    type == "video" || type == "ptv" || type == "gif"
+
+internal fun isStatusAudio(type: String): Boolean =
+    type == "ptt" || type == "audio"
+
+internal fun isStatusImage(type: String): Boolean =
+    type == "image" || type == "sticker"
 
 internal fun formatPhoneNumber(raw: String): String {
     if (raw.endsWith("@lid")) return ""
@@ -117,7 +146,22 @@ internal fun mediaLabel(type: String): String = when (type) {
 
 internal fun decodeBase64Bitmap(raw: String): ImageBitmap? = try {
     val bytes = Base64.decode(raw, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    decodeBytesBitmap(bytes)
+} catch (_: Throwable) {
+    null
+}
+
+private fun decodeBytesBitmap(bytes: ByteArray): ImageBitmap? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > MAX_IMAGE_DIMENSION ||
+        bounds.outHeight / sample > MAX_IMAGE_DIMENSION
+    ) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 } catch (_: Throwable) {
     null
 }
@@ -136,6 +180,76 @@ internal fun decodeFileBitmap(path: String): ImageBitmap? = try {
 } catch (_: Throwable) {
     null
 }
+
+/**
+ * Loads a status image from an optional downloaded file, a `data:` URI,
+ * an http(s) URL, a local file path, or raw base64. Falls back to the
+ * preview when the downloaded file cannot be decoded.
+ */
+internal suspend fun loadStatusBitmap(
+    preview: String,
+    mediaPath: String?
+): ImageBitmap? = withContext(Dispatchers.IO) {
+    if (!mediaPath.isNullOrBlank()) {
+        decodeFileBitmap(mediaPath)?.let { return@withContext it }
+    }
+    decodePreviewImage(preview)
+}
+
+internal fun decodePreviewImage(raw: String): ImageBitmap? {
+    val value = raw.trim()
+    if (value.isEmpty()) return null
+    return try {
+        when {
+            value.startsWith("data:", ignoreCase = true) -> {
+                val comma = value.indexOf(',')
+                if (comma < 0) return null
+                val meta = value.substring(0, comma)
+                if (!meta.contains(";base64", ignoreCase = true)) return null
+                val bytes = Base64.decode(value.substring(comma + 1), Base64.DEFAULT)
+                decodeBytesBitmap(bytes)
+            }
+            value.startsWith("http://", ignoreCase = true) ||
+                value.startsWith("https://", ignoreCase = true) -> fetchPreviewBitmap(value)
+            value.length < 512 && File(value).isFile -> decodeFileBitmap(value)
+            else -> decodeBase64Bitmap(value)
+        }
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun fetchPreviewBitmap(url: String): ImageBitmap? {
+    var connection: HttpURLConnection? = null
+    try {
+        connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) WhatsVi")
+        }
+        if (connection.responseCode !in 200..299) return null
+        val output = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_REMOTE_IMAGE_BYTES) return null
+                output.write(buffer, 0, read)
+            }
+        }
+        return decodeBytesBitmap(output.toByteArray())
+    } catch (_: Throwable) {
+        return null
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+private const val MAX_REMOTE_IMAGE_BYTES = 12 * 1024 * 1024
 
 internal fun formatDuration(seconds: Int): String {
     val safe = seconds.coerceAtLeast(0)
