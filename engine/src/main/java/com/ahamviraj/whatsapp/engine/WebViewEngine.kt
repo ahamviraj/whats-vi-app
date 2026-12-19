@@ -1,8 +1,10 @@
 package com.ahamviraj.whatsapp.engine
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
@@ -11,20 +13,33 @@ import android.util.Log
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.ContextCompat
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.Profile
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.ahamviraj.whatsapp.core.WaviConstants
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Owns the hidden WhatsApp Web [WebView].
@@ -44,6 +59,8 @@ internal class WebViewEngine(
     private var webView: WebView? = null
     private var started = false
     private var lastQr: String? = null
+    private var crossOriginIsolationEnabled = false
+    private val outgoingUploads = ConcurrentHashMap<String, OutgoingUpload>()
 
     private val probeRunnable = object : Runnable {
         override fun run() {
@@ -98,6 +115,16 @@ internal class WebViewEngine(
         }
     }
 
+    fun viewForDisplay(): WebView? = webView
+
+    fun restoreHiddenViewport() {
+        if (webView == null) return
+        // Chromium marks a detached WebView as hidden for good. Recreate it so the
+        // engine returns to its never-attached (visible) state; cookies keep the session.
+        Log.i(TAG, "Recreating engine WebView after raw display")
+        scheduleRecreate()
+    }
+
     fun start() {
         if (started) return
         started = true
@@ -106,6 +133,7 @@ internal class WebViewEngine(
 
     fun stop() {
         started = false
+        outgoingUploads.clear()
         mainHandler.removeCallbacksAndMessages(null)
         destroy()
         CookieManager.getInstance().flush()
@@ -129,27 +157,121 @@ internal class WebViewEngine(
     }
 
     /** Sends a text message through the page's own send pipeline. */
-    fun sendText(chatId: String, text: String): Boolean {
+    fun sendText(
+        chatId: String,
+        text: String,
+        quotedMessageId: String = "",
+        requestId: String = ""
+    ): Boolean {
         val wv = webView ?: return false
         val chatArg = JSONObject.quote(chatId)
         val textArg = JSONObject.quote(text)
+        val quoteArg = JSONObject.quote(quotedMessageId)
+        val requestArg = JSONObject.quote(requestId)
         wv.evaluateJavascript(
-            "window.__WAVI_SEND_TEXT__ && window.__WAVI_SEND_TEXT__($chatArg, $textArg)",
+            "window.__WAVI_SEND_TEXT__ && " +
+                "window.__WAVI_SEND_TEXT__($chatArg, $textArg, $quoteArg, $requestArg)",
             null
         )
         return true
     }
 
+    fun forwardMessage(chatId: String, messageId: String, targetChatId: String): Boolean =
+        callJs(
+            "window.__WAVI_FORWARD_MESSAGE__",
+            JSONObject.quote(chatId),
+            JSONObject.quote(messageId),
+            JSONObject.quote(targetChatId)
+        )
+
+    fun reactToMessage(chatId: String, messageId: String, reaction: String): Boolean =
+        callJs(
+            "window.__WAVI_REACT_MESSAGE__",
+            JSONObject.quote(chatId),
+            JSONObject.quote(messageId),
+            JSONObject.quote(reaction)
+        )
+
+    fun deleteMessage(chatId: String, messageId: String, forEveryone: Boolean): Boolean =
+        callJs(
+            "window.__WAVI_DELETE_MESSAGE__",
+            JSONObject.quote(chatId),
+            JSONObject.quote(messageId),
+            forEveryone.toString()
+        )
+
+    /** Marks one chat as read in WhatsApp and refreshes the local unread snapshot. */
+    fun markChatRead(chatId: String): Boolean =
+        callJs("window.__WAVI_MARK_READ__", JSONObject.quote(chatId))
+
+    /**
+     * Sends a local file through the page's own upload pipeline.
+     *
+     * The file is served to the page through a one-shot, tokenized loopback URL
+     * instead of embedding it in JavaScript. This keeps memory bounded for large
+     * photos, documents, and voice notes.
+     */
+    fun sendMedia(
+        chatId: String,
+        file: File,
+        mimeType: String,
+        fileName: String,
+        caption: String,
+        asVoiceNote: Boolean,
+        asDocument: Boolean,
+        requestId: String = ""
+    ): Boolean {
+        val wv = webView ?: return false
+        if (chatId.isBlank() || !file.isFile || file.length() <= 0L) return false
+        cleanupUploads()
+        val token = UUID.randomUUID().toString()
+        outgoingUploads[token] = OutgoingUpload(
+            file = file,
+            mimeType = mimeType.ifBlank { "application/octet-stream" },
+            expiresAt = System.currentTimeMillis() + UPLOAD_TTL_MS
+        )
+        val url = "https://$UPLOAD_HOST$UPLOAD_PATH$token"
+        val js = "window.__WAVI_SEND_MEDIA__ && window.__WAVI_SEND_MEDIA__(" +
+            "${JSONObject.quote(chatId)}," +
+            "${JSONObject.quote(url)}," +
+            "${JSONObject.quote(mimeType)}," +
+            "${JSONObject.quote(fileName)}," +
+            "${JSONObject.quote(caption)}," +
+            "$asVoiceNote,$asDocument,${JSONObject.quote(requestId)})"
+        wv.evaluateJavascript(js, null)
+        return true
+    }
+
     /** Downloads and decrypts one media message through the page's own pipeline. */
-    fun downloadMedia(chatId: String, messageId: String): Boolean {
+    fun downloadMedia(chatId: String, messageId: String, requestId: String = ""): Boolean {
         val wv = webView ?: return false
         val chatArg = JSONObject.quote(chatId)
         val messageArg = JSONObject.quote(messageId)
+        val requestArg = JSONObject.quote(requestId)
         wv.evaluateJavascript(
             "window.__WAVI_DOWNLOAD_MEDIA__ && " +
-                "window.__WAVI_DOWNLOAD_MEDIA__($chatArg, $messageArg)",
+                "window.__WAVI_DOWNLOAD_MEDIA__($chatArg, $messageArg, $requestArg)",
             null
         )
+        return true
+    }
+
+    fun startCall(chatId: String, video: Boolean): Boolean =
+        callJs("window.__WAVI_CALL_START__", JSONObject.quote(chatId), video.toString())
+
+    fun acceptCall(): Boolean = callJs("window.__WAVI_CALL_ACCEPT__")
+
+    fun rejectCall(): Boolean = callJs("window.__WAVI_CALL_REJECT__")
+
+    fun endCall(): Boolean = callJs("window.__WAVI_CALL_END__")
+
+    fun setCallMuted(muted: Boolean): Boolean =
+        callJs("window.__WAVI_CALL_MUTE__", muted.toString())
+
+    private fun callJs(name: String, vararg args: String): Boolean {
+        val wv = webView ?: return false
+        val call = "$name && $name(${args.joinToString(",")})"
+        wv.evaluateJavascript(call, null)
         return true
     }
 
@@ -172,6 +294,7 @@ internal class WebViewEngine(
     }
 
     private fun configure(wv: WebView) {
+        configureCrossOriginIsolation(wv)
         with(wv.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -182,6 +305,7 @@ internal class WebViewEngine(
             allowContentAccess = false
             setGeolocationEnabled(false)
             javaScriptCanOpenWindowsAutomatically = false
+            mediaPlaybackRequiresUserGesture = false
             userAgentString = desktopUserAgent()
         }
 
@@ -226,6 +350,19 @@ internal class WebViewEngine(
         wv.layout(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)
 
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (request == null) return null
+                serveOutgoingUpload(request)?.let { return it }
+                if (!crossOriginIsolationEnabled) return null
+                if (!request.isForMainFrame) return null
+                if (request.method != "GET") return null
+                if (!request.url.toString().startsWith(WaviConstants.WHATSAPP_ORIGIN)) return null
+                return fetchMainDocumentWithIsolation(request)
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -274,6 +411,39 @@ internal class WebViewEngine(
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                if (!isWhatsAppOrigin(request.origin)) {
+                    Log.w(TAG, "Denying WebView media permission: unexpected origin")
+                    request.deny()
+                    return
+                }
+                val resources = request.resources
+                if (resources.isEmpty()) {
+                    Log.w(TAG, "Denying WebView media permission: no resources requested")
+                    request.deny()
+                    return
+                }
+                val allowed = resources.all { resource ->
+                    when (resource) {
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> hasPermission(
+                            Manifest.permission.RECORD_AUDIO
+                        )
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> hasPermission(
+                            Manifest.permission.CAMERA
+                        )
+                        else -> false
+                    }
+                }
+                if (allowed) {
+                    Log.i(TAG, "Granting WebView media permission: ${resources.joinToString()}")
+                    request.grant(resources)
+                } else {
+                    Log.w(TAG, "Denying WebView media permission: ${resources.joinToString()}")
+                    request.deny()
+                }
+            }
+
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 Log.i(TAG, "JS ${consoleMessage?.messageLevel()}: ${consoleMessage?.message()}")
                 return true
@@ -285,6 +455,220 @@ internal class WebViewEngine(
             }
         }
     }
+
+    private fun serveOutgoingUpload(request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url
+        if (!UPLOAD_HOST.equals(url.host, ignoreCase = true)) return null
+        val path = url.path.orEmpty()
+        if (!path.startsWith(UPLOAD_PATH)) return null
+        if (request.method != "GET") {
+            return uploadResponse(405, "Method Not Allowed", "text/plain", ByteArray(0))
+        }
+        val token = path.removePrefix(UPLOAD_PATH).substringBefore('/')
+        val upload = outgoingUploads.remove(token)
+        if (upload == null ||
+            upload.expiresAt < System.currentTimeMillis() ||
+            !upload.file.isFile
+        ) {
+            return uploadResponse(404, "Not Found", "text/plain", ByteArray(0))
+        }
+        return try {
+            WebResourceResponse(
+                upload.mimeType,
+                null,
+                200,
+                "OK",
+                uploadHeaders(upload.file.length()),
+                FileInputStream(upload.file)
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to serve outgoing upload", t)
+            null
+        }
+    }
+
+    private fun uploadResponse(
+        status: Int,
+        reason: String,
+        mimeType: String,
+        body: ByteArray
+    ): WebResourceResponse = WebResourceResponse(
+        mimeType,
+        "UTF-8",
+        status,
+        reason,
+        uploadHeaders(body.size.toLong()),
+        ByteArrayInputStream(body)
+    )
+
+    private fun uploadHeaders(length: Long): Map<String, String> = mapOf(
+        "Access-Control-Allow-Origin" to "*",
+        "Access-Control-Allow-Methods" to "GET, OPTIONS",
+        "Access-Control-Allow-Headers" to "*",
+        "Cache-Control" to "no-store",
+        "Cross-Origin-Resource-Policy" to "cross-origin",
+        "Content-Length" to length.toString()
+    )
+
+    private fun cleanupUploads() {
+        val now = System.currentTimeMillis()
+        outgoingUploads.entries.removeAll { it.value.expiresAt < now }
+    }
+
+    private fun configureCrossOriginIsolation(wv: WebView) {
+        crossOriginIsolationEnabled = false
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            Log.w(TAG, "Multi-profile WebView unsupported; calling remains gated")
+            return
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)) {
+            Log.w(
+                TAG,
+                "Cross-origin isolation allowlist unsupported; update the WebView provider"
+            )
+            return
+        }
+        try {
+            WebViewCompat.setProfile(wv, Profile.DEFAULT_PROFILE_NAME)
+            val profile = WebViewCompat.getProfile(wv)
+            profile.setCrossOriginIsolatedAllowlist(setOf(WaviConstants.WHATSAPP_ORIGIN))
+            crossOriginIsolationEnabled = true
+            Log.i(
+                TAG,
+                "Cross-origin isolation allowlisted for ${WaviConstants.WHATSAPP_ORIGIN}"
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to enable cross-origin isolation", t)
+        }
+    }
+
+    private fun fetchMainDocumentWithIsolation(
+        request: WebResourceRequest
+    ): WebResourceResponse? {
+        var current = URL(request.url.toString())
+        var redirects = 0
+        while (redirects <= MAX_REDIRECTS) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (current.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = DOCUMENT_CONNECT_TIMEOUT_MS
+                    readTimeout = DOCUMENT_READ_TIMEOUT_MS
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", desktopUserAgent())
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                    setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag())
+                    setRequestProperty("Accept-Encoding", "identity")
+                    request.requestHeaders.forEach { (key, value) ->
+                        val lower = key.lowercase(Locale.US)
+                        if (lower !in REQUEST_HEADERS_SKIPPED) {
+                            setRequestProperty(key, value)
+                        }
+                    }
+                    ensureRequestHeader("Sec-Fetch-Dest", "document")
+                    ensureRequestHeader("Sec-Fetch-Mode", "navigate")
+                    ensureRequestHeader("Sec-Fetch-Site", "none")
+                    ensureRequestHeader("Sec-Fetch-User", "?1")
+                    ensureRequestHeader("Upgrade-Insecure-Requests", "1")
+                }
+                CookieManager.getInstance().getCookie(current.toString())
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { connection.setRequestProperty("Cookie", it) }
+
+                val status = connection.responseCode
+                if (status in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                    Log.i(TAG, "Document fetch redirect status=$status location=$location")
+                    if (location.isNullOrBlank()) return null
+                    current = URL(current, location)
+                    redirects++
+                    continue
+                }
+                if (status !in 200..299) {
+                    Log.w(TAG, "Document fetch rejected status=$status url=$current")
+                    return null
+                }
+
+                val bytes = connection.inputStream.use { it.readLimited(MAX_DOCUMENT_BYTES) }
+                if (bytes == null) {
+                    Log.w(TAG, "Document fetch too large url=$current")
+                    return null
+                }
+                forwardCookies(current, connection)
+                val contentType = connection.contentType ?: "text/html"
+                val mime = contentType.substringBefore(';').trim().ifBlank { "text/html" }
+                val encoding = Regex("charset=([^;]+)", RegexOption.IGNORE_CASE)
+                    .find(contentType)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.trim()
+                    ?.trim('"')
+                    ?: "UTF-8"
+                val headers = mutableMapOf<String, String>()
+                connection.headerFields.forEach { (name, values) ->
+                    if (name.isNullOrBlank() || values.isNullOrEmpty()) return@forEach
+                    val lower = name.lowercase(Locale.US)
+                    if (lower !in RESPONSE_HEADERS_SKIPPED) {
+                        headers[name] = values.joinToString(", ")
+                    }
+                }
+                headers["Document-Isolation-Policy"] = "isolate-and-require-corp"
+                Log.i(TAG, "Serving isolated main document status=$status bytes=${bytes.size}")
+                return WebResourceResponse(
+                    mime,
+                    encoding,
+                    status,
+                    connection.responseMessage ?: "",
+                    headers,
+                    ByteArrayInputStream(bytes)
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Isolated document fetch failed for $current", t)
+                return null
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun HttpURLConnection.ensureRequestHeader(name: String, value: String) {
+        if (getRequestProperty(name).isNullOrBlank()) setRequestProperty(name, value)
+    }
+
+    private fun forwardCookies(url: URL, connection: HttpURLConnection) {
+        val cookieManager = CookieManager.getInstance()
+        connection.headerFields
+            .entries
+            .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+            .flatMap { it.value.orEmpty() }
+            .forEach { cookie -> cookieManager.setCookie(url.toString(), cookie) }
+        cookieManager.flush()
+    }
+
+    private fun InputStream.readLimited(limit: Int): ByteArray? {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0
+        while (true) {
+            val read = read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limit) return null
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    private fun isWhatsAppOrigin(origin: Uri): Boolean {
+        val expected = Uri.parse(WaviConstants.WHATSAPP_ORIGIN)
+        return origin.scheme.equals(expected.scheme, ignoreCase = true) &&
+            origin.host.equals(expected.host, ignoreCase = true)
+    }
+
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun handleNavigation(uri: Uri): Boolean {
         val host = uri.host ?: return true
@@ -353,6 +737,12 @@ internal class WebViewEngine(
     private fun isDebuggable(): Boolean =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
+    private data class OutgoingUpload(
+        val file: File,
+        val mimeType: String,
+        val expiresAt: Long
+    )
+
     private companion object {
         const val TAG = "WebViewEngine"
         const val VIEWPORT_WIDTH = 1080
@@ -362,6 +752,32 @@ internal class WebViewEngine(
         const val PROBE_RETRY_MS = 10_000L
         const val QR_INITIAL_DELAY_MS = 3_000L
         const val QR_POLL_MS = 2_000L
+
+        const val UPLOAD_HOST = "wavi.whatsapp.net"
+        const val UPLOAD_PATH = "/upload/"
+        const val UPLOAD_TTL_MS = 120_000L
+
+        const val MAX_REDIRECTS = 5
+        const val MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+        const val DOCUMENT_CONNECT_TIMEOUT_MS = 15_000
+        const val DOCUMENT_READ_TIMEOUT_MS = 20_000
+
+        val REQUEST_HEADERS_SKIPPED = setOf(
+            "host",
+            "cookie",
+            "user-agent",
+            "accept-encoding",
+            "content-length"
+        )
+
+        val RESPONSE_HEADERS_SKIPPED = setOf(
+            "content-length",
+            "content-encoding",
+            "transfer-encoding",
+            "connection",
+            "keep-alive",
+            "set-cookie"
+        )
 
         const val PROBE_CHECK_JS = "(function(){return !!window.__WAVI_PROBE__;})()"
 

@@ -84,26 +84,142 @@ internal object StoreScript {
             return null;
           }
 
-          function serializeChat(chat) {
+          var AVATAR_STORAGE_KEY = 'wavi_avatar_cache_v1';
+          var AVATAR_URL_TTL = 12 * 60 * 60 * 1000;
+          var AVATAR_EMPTY_TTL = 24 * 60 * 60 * 1000;
+          var avatarAttempts = {};
+          try {
+            var avatarRaw = window.localStorage.getItem(AVATAR_STORAGE_KEY);
+            if (avatarRaw) { avatarAttempts = JSON.parse(avatarRaw) || {}; }
+          } catch (e) { avatarAttempts = {}; }
+
+          function saveAvatarAttempts() {
+            try {
+              window.localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(avatarAttempts));
+            } catch (e) {}
+          }
+
+          function contactOf(cols, chat) {
+            try {
+              if (cols && cols.Contact && typeof cols.Contact.get === 'function') {
+                var found = cols.Contact.get(str(chat.id));
+                if (found) { return found; }
+              }
+            } catch (e) {}
+            try { return chat && chat.contact ? chat.contact : null; } catch (e) {}
+            return null;
+          }
+
+          function thumbUrl(thumb) {
+            if (!thumb) { return ''; }
+            return str(thumb.__x_previewEurl) || str(thumb.__x_eurl) ||
+              str(thumb.previewEurl) || str(thumb.eurl);
+          }
+
+          function contactNameOf(contact) {
+            if (!contact) { return ''; }
+            return str(contact.name) || str(contact.pushname) ||
+              str(contact.shortName) || str(contact.verifiedName);
+          }
+
+          function cachedAvatarUrl(id) {
+            var rec = avatarAttempts[id];
+            if (!rec || !rec.url) { return ''; }
+            if (Date.now() - (rec.at || 0) > AVATAR_URL_TTL) { return ''; }
+            return rec.url;
+          }
+
+          function avatarAttemptFresh(id) {
+            var rec = avatarAttempts[id];
+            if (!rec) { return false; }
+            var ttl = rec.url ? AVATAR_URL_TTL : AVATAR_EMPTY_TTL;
+            return Date.now() - (rec.at || 0) < ttl;
+          }
+
+          function avatarUrlOf(chat, contact, cols) {
+            var id = str(chat && chat.id);
+            try {
+              var thumb = chat && (
+                chat.profilePicThumb ||
+                chat.__x_profilePicThumb ||
+                (chat.contact && chat.contact.__x_profilePicThumb) ||
+                (chat.groupMetadata && chat.groupMetadata.__x_profilePicThumb)
+              );
+              var url = thumbUrl(thumb);
+              if (url) { return url; }
+              if (contact) {
+                url = thumbUrl(contact.__x_profilePicThumb || contact.profilePicThumb);
+                if (url) { return url; }
+              }
+              if (cols && cols.ProfilePicThumb && typeof cols.ProfilePicThumb.get === 'function') {
+                url = thumbUrl(cols.ProfilePicThumb.get(id));
+                if (url) { return url; }
+                if (contact) {
+                  var contactId = str(contact.id);
+                  if (contactId && contactId !== id) {
+                    url = thumbUrl(cols.ProfilePicThumb.get(contactId));
+                    if (url) { return url; }
+                  }
+                  var phone = str(contact.phoneNumber);
+                  if (phone && phone !== id && phone !== contactId) {
+                    url = thumbUrl(cols.ProfilePicThumb.get(phone));
+                    if (url) { return url; }
+                  }
+                }
+              }
+            } catch (e) {}
+            return cachedAvatarUrl(id);
+          }
+
+          function serializeChat(chat, cols) {
             try {
               var last = lastMessageOf(chat);
               var lastType = last ? (str(last.type) || 'message') : '';
               var lastBody = last
                 ? (isMediaType(lastType) ? mediaCaption(last, lastType) : str(last.body))
                 : '';
+              var id = str(chat.id);
+              var contact = contactOf(cols, chat);
+              var isGroup = id.slice(-5) === '@g.us' || !!chat.groupMetadata;
+              var chatName = str(chat.name) || str(chat.formattedTitle);
+              var contactName = contactNameOf(contact);
+              var name = chatName;
+              if (contactName && (!name || /^[+\d\s()-]+$/.test(name))) {
+                name = contactName;
+              }
+              if (!name) { name = contactName || str(chat.id && chat.id.user); }
+              var phoneNumber = '';
+              try { phoneNumber = str(contact && contact.phoneNumber); } catch (e) {}
+              if (!phoneNumber && !isGroup && id.slice(-5) === '@c.us') {
+                phoneNumber = id;
+              }
+              var about = '';
+              if (isGroup) {
+                try {
+                  about = str(chat.groupMetadata && (
+                    chat.groupMetadata.desc || chat.groupMetadata.__x_desc
+                  ));
+                } catch (e) {}
+              } else {
+                try {
+                  about = str(contact && contact.textStatusString) ||
+                    (contact && typeof contact.status === 'string' ? contact.status : '');
+                } catch (e) {}
+              }
               return {
-                id: str(chat.id),
-                name: str(chat.name) || str(chat.formattedTitle) ||
-                      str(chat.contact && chat.contact.name) ||
-                      str(chat.id && chat.id.user),
-                isGroup: !!chat.isGroup,
+                id: id,
+                name: name,
+                isGroup: isGroup,
                 unreadCount: chat.unreadCount || 0,
                 timestamp: chat.t || 0,
                 archived: !!chat.archive,
                 pinned: !!chat.pin,
                 lastMessageText: last ? (lastBody || ('[' + lastType + ']')) : '',
                 lastMessageTimestamp: last ? (last.t || 0) : 0,
-                lastMessageFromMe: last ? !!(last.id && last.id.fromMe) : false
+                lastMessageFromMe: last ? !!(last.id && last.id.fromMe) : false,
+                avatarUrl: avatarUrlOf(chat, contact, cols),
+                phoneNumber: phoneNumber,
+                about: about
               };
             } catch (e) { return null; }
           }
@@ -152,13 +268,15 @@ internal object StoreScript {
               var arr = cols.Chat.getModelsArray() || [];
               var out = [];
               for (var i = 0; i < arr.length; i++) {
-                var c = serializeChat(arr[i]);
+                var c = serializeChat(arr[i], cols);
                 if (c && c.id) { out.push(c); }
               }
               var json = JSON.stringify(out);
-              if (json === lastChatsJson) { return; }
-              lastChatsJson = json;
-              post({ type: 'chats', data: out });
+              if (json !== lastChatsJson) {
+                lastChatsJson = json;
+                post({ type: 'chats', data: out });
+              }
+              prefetchAvatars(cols);
             } catch (e) {
               post({ type: 'error', error: 'chats: ' + (e && e.message ? e.message : e) });
             }
@@ -207,30 +325,74 @@ internal object StoreScript {
             return null;
           }
 
+          async function findMessageAny(cols, chatId, messageId) {
+            var msg = findMessage(cols, chatId, messageId);
+            if (msg) { return msg; }
+            try {
+              if (cols.Msg && typeof cols.Msg.getMessagesById === 'function') {
+                var result = await cols.Msg.getMessagesById([messageId]);
+                var list = result && result.messages ? result.messages : [];
+                if (list.length) { return list[0]; }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          function markChatRead(chatId) {
+            var cols = window.__WAVI_COLS__;
+            if (!cols) { return; }
+            var chat = findChat(cols, chatId);
+            if (!chat) { return; }
+            function refresh() {
+              setTimeout(function () {
+                try { chatsSnapshot(cols); } catch (e) {}
+              }, 450);
+            }
+            try {
+              var mod = window.require('WAWebUpdateUnreadChatAction');
+              var result = null;
+              if (mod && typeof mod.sendSeen === 'function') {
+                result = mod.sendSeen({ chat: chat, afterAvailable: false });
+              } else if (mod && typeof mod.markSeen === 'function') {
+                result = mod.markSeen(chat);
+              } else if (typeof chat.markRead === 'function') {
+                result = chat.markRead();
+              }
+              if (result && typeof result.then === 'function') {
+                result.then(refresh, refresh);
+              } else {
+                refresh();
+              }
+            } catch (e) {
+              refresh();
+            }
+          }
+
           function sendErrorText(e) {
             if (!e) { return 'unknown error'; }
             if (e.message) { return String(e.message); }
             return String(e);
           }
 
-          function mediaError(chatId, messageId, error) {
+          function mediaError(chatId, messageId, requestId, error) {
             post({
               type: 'media-error',
               chatId: chatId,
               messageId: messageId,
+              requestId: requestId,
               error: error || 'download failed'
             });
           }
 
-          function downloadMedia(chatId, messageId) {
+          function downloadMedia(chatId, messageId, requestId) {
             var cols = window.__WAVI_COLS__;
             if (!cols) {
-              mediaError(chatId, messageId, 'store not ready');
+              mediaError(chatId, messageId, requestId, 'store not ready');
               return;
             }
             var msg = findMessage(cols, chatId, messageId);
             if (!msg) {
-              mediaError(chatId, messageId, 'message not found');
+              mediaError(chatId, messageId, requestId, 'message not found');
               return;
             }
             var type = str(msg.type);
@@ -245,7 +407,7 @@ internal object StoreScript {
               ptv: 'ptv'
             }[type];
             if (!mediaType) {
-              mediaError(chatId, messageId, 'unsupported media');
+              mediaError(chatId, messageId, requestId, 'unsupported media');
               return;
             }
             var ci = mediaContentInfo(msg);
@@ -269,13 +431,14 @@ internal object StoreScript {
               dm = window.require('WAWebDownloadManager').downloadManager;
             } catch (e) {}
             if (!dm || typeof dm.downloadAndMaybeDecrypt !== 'function') {
-              mediaError(chatId, messageId, 'download API unavailable');
+              mediaError(chatId, messageId, requestId, 'download API unavailable');
               return;
             }
             post({
               type: 'media-start',
               chatId: chatId,
               messageId: messageId,
+              requestId: requestId,
               mimeType: mime,
               size: Number(msg.size || ci.size || 0)
             });
@@ -293,7 +456,7 @@ internal object StoreScript {
               }).then(function (buffer) {
                 var size = buffer && (buffer.byteLength || buffer.size || 0);
                 if (!size) {
-                  mediaError(chatId, messageId, 'empty media');
+                  mediaError(chatId, messageId, requestId, 'empty media');
                   return;
                 }
                 var reader = new FileReader();
@@ -302,7 +465,7 @@ internal object StoreScript {
                   var comma = data.indexOf(',');
                   var base64 = comma >= 0 ? data.slice(comma + 1) : data;
                   if (!base64) {
-                    mediaError(chatId, messageId, 'empty media');
+                    mediaError(chatId, messageId, requestId, 'empty media');
                     return;
                   }
                   var offset = 0;
@@ -311,7 +474,8 @@ internal object StoreScript {
                       post({
                         type: 'media-end',
                         chatId: chatId,
-                        messageId: messageId
+                        messageId: messageId,
+                        requestId: requestId
                       });
                       return;
                     }
@@ -321,6 +485,7 @@ internal object StoreScript {
                       type: 'media-chunk',
                       chatId: chatId,
                       messageId: messageId,
+                      requestId: requestId,
                       data: part
                     });
                     setTimeout(next, 0);
@@ -328,32 +493,425 @@ internal object StoreScript {
                   next();
                 };
                 reader.onerror = function () {
-                  mediaError(chatId, messageId, 'encode failed');
+                  mediaError(chatId, messageId, requestId, 'encode failed');
                 };
                 reader.readAsDataURL(new Blob([buffer]));
               }, function (e) {
-                mediaError(chatId, messageId, sendErrorText(e));
+                mediaError(chatId, messageId, requestId, sendErrorText(e));
               });
             } catch (e) {
-              mediaError(chatId, messageId, sendErrorText(e));
+              mediaError(chatId, messageId, requestId, sendErrorText(e));
             }
           }
 
-          function sendText(chatId, text) {
-            var value = String(text == null ? '' : text);
-            if (!value.trim()) {
-              post({ type: 'send-result', chatId: chatId, ok: false, error: 'empty message' });
+          function callCapability() {
+            var cap = {
+              available: false,
+              calling: false,
+              download: false,
+              unsupported: true,
+              group: false,
+              sab: typeof SharedArrayBuffer !== 'undefined',
+              reason: ''
+            };
+            try {
+              var g = window.require('WAWebVoipGatingUtils');
+              cap.calling = typeof g.isCallingEnabled === 'function'
+                ? !!g.isCallingEnabled() : false;
+              cap.download = typeof g.isVoipDownloadEnabled === 'function'
+                ? !!g.isVoipDownloadEnabled() : false;
+              cap.unsupported = typeof g.isUnsupportedBrowserForWebCalling === 'function'
+                ? !!g.isUnsupportedBrowserForWebCalling() : true;
+              cap.reason = typeof g.getUnsupportedBrowserReason === 'function'
+                ? String(g.getUnsupportedBrowserReason() || '') : '';
+              cap.group = typeof g.isWebGroupCallingUsable === 'function'
+                ? !!g.isWebGroupCallingUsable() : false;
+            } catch (e) {
+              cap.reason = sendErrorText(e);
+            }
+            cap.available = cap.calling && !cap.unsupported;
+            if (!cap.available && !cap.reason) {
+              cap.reason = cap.sab ? 'calling_disabled' : 'missing_shared_array_buffer';
+            }
+            return cap;
+          }
+
+          var lastCallCapabilityJson = null;
+          function postCallCapability() {
+            var data = callCapability();
+            var json = JSON.stringify(data);
+            if (json === lastCallCapabilityJson) { return; }
+            lastCallCapabilityJson = json;
+            post({ type: 'call-capability', data: data });
+          }
+
+          var callTracker = {
+            lastCallId: '',
+            connectedAt: 0,
+            lastJson: '',
+            endedPosted: false,
+            pendingSince: 0,
+            pendingChatId: ''
+          };
+
+          function callStateName(call) {
+            var state = null;
+            try {
+              state = call && typeof call.getState === 'function'
+                ? call.getState() : (call ? call.state : null);
+            } catch (e) {}
+            if (typeof state === 'string') { return state; }
+            var names = {
+              0: 'None',
+              1: 'Calling',
+              2: 'PreacceptReceived',
+              3: 'ReceivedCall',
+              4: 'AcceptSent',
+              5: 'AcceptReceived',
+              6: 'CallActive',
+              7: 'CallActiveElseWhere',
+              8: 'ReceivedCallWithoutOffer',
+              9: 'Rejoining',
+              10: 'Link',
+              11: 'ConnectedLonely',
+              12: 'PreCalling',
+              13: 'CallStateEnding',
+              14: 'CallBCallStarting'
+            };
+            return names[state] || String(state);
+          }
+
+          function callPhaseOf(call) {
+            var state = callStateName(call);
+            if (state === 'Calling' || state === 'PreCalling') { return 'outgoing'; }
+            if (state === 'PreacceptReceived' || state === 'ReceivedCall' ||
+                state === 'ReceivedCallWithoutOffer') { return 'incoming'; }
+            if (state === 'AcceptSent' || state === 'AcceptReceived' ||
+                state === 'Rejoining' || state === 'ConnectedLonely' ||
+                state === 'CallBCallStarting' || state === 'Link') { return 'connecting'; }
+            if (state === 'CallActive') { return 'active'; }
+            if (state === 'CallStateEnding' || state === 'CallActiveElseWhere' ||
+                state === 'None') { return 'ended'; }
+            return 'unknown';
+          }
+
+          function callPeerId(call) {
+            try {
+              if (call && call.peerJid) { return str(call.peerJid); }
+            } catch (e) {}
+            return '';
+          }
+
+          function callPeerName(peerId) {
+            var cols = window.__WAVI_COLS__;
+            var chat = findChat(cols, peerId);
+            if (chat) {
+              var name = str(chat.name) || str(chat.formattedTitle) ||
+                str(chat.contact && chat.contact.name);
+              if (name) { return name; }
+            }
+            try {
+              var contact = cols && cols.Contact && cols.Contact.get
+                ? cols.Contact.get(peerId) : null;
+              if (contact) {
+                var contactName = str(contact.name) || str(contact.pushname) ||
+                  str(contact.formattedName) || str(contact.shortName);
+                if (contactName) { return contactName; }
+              }
+            } catch (e) {}
+            return String(peerId || '').split('@')[0];
+          }
+
+          function callPayload(phase, call, error) {
+            var cap = callCapability();
+            var callId = str(call && call.id) || callTracker.lastCallId;
+            var peerId = callPeerId(call);
+            var outgoing = !!(call && call.outgoing);
+            var isVideo = !!(call && call.isVideo);
+            var muted = false;
+            try { muted = !!(call && call.selfMicMuted); } catch (e) {}
+            if (phase === 'incoming') { outgoing = false; }
+            if (phase === 'active') {
+              if (!callTracker.connectedAt || callTracker.lastCallId !== callId) {
+                callTracker.connectedAt = Date.now();
+              }
+            }
+            return {
+              phase: phase || 'idle',
+              available: cap.available,
+              reason: cap.reason,
+              callId: callId,
+              chatId: peerId || callTracker.pendingChatId,
+              peerName: callPeerName(peerId),
+              outgoing: outgoing,
+              isVideo: isVideo,
+              muted: muted,
+              connectedAt: callTracker.connectedAt,
+              error: error || ''
+            };
+          }
+
+          function postCallState(phase, call, error) {
+            var data = callPayload(phase, call, error);
+            var json = JSON.stringify(data);
+            if (json === callTracker.lastJson) { return; }
+            callTracker.lastJson = json;
+            post({ type: 'call', data: data });
+          }
+
+          function postCallFailure(error) {
+            callTracker.pendingSince = 0;
+            callTracker.pendingChatId = '';
+            postCallState('failed', null, error || 'call failed');
+          }
+
+          function activeCallModel() {
+            try {
+              var coll = window.require('WAWebCallCollection');
+              return coll.activeCall || null;
+            } catch (e) {
+              return null;
+            }
+          }
+
+          function pollCallState() {
+            if (!window.__WAVI_COLS__) { return; }
+            postCallCapability();
+            var call = activeCallModel();
+            if (!call) {
+              if (callTracker.lastCallId && !callTracker.endedPosted) {
+                callTracker.endedPosted = true;
+                postCallState('ended', null, '');
+                callTracker.lastCallId = '';
+                callTracker.connectedAt = 0;
+              } else if (callTracker.pendingSince > 0 &&
+                  Date.now() - callTracker.pendingSince > 12000) {
+                postCallFailure('call did not start');
+              }
+              return;
+            }
+            var callId = str(call.id);
+            if (callId !== callTracker.lastCallId) {
+              callTracker.lastCallId = callId;
+              callTracker.connectedAt = 0;
+              callTracker.endedPosted = false;
+              callTracker.lastJson = '';
+            }
+            callTracker.pendingSince = 0;
+            callTracker.pendingChatId = '';
+            var phase = callPhaseOf(call);
+            if (phase === 'ended') {
+              if (!callTracker.endedPosted) {
+                callTracker.endedPosted = true;
+                postCallState('ended', call, '');
+              }
+              callTracker.lastCallId = '';
+              callTracker.connectedAt = 0;
+              return;
+            }
+            postCallState(phase, call, '');
+          }
+
+          function callWid(chat) {
+            try {
+              var factory = window.require('WAWebWidFactory');
+              if (factory && typeof factory.createWidFromWidLike === 'function') {
+                return factory.createWidFromWidLike(chat.id);
+              }
+              if (factory && typeof factory.createWid === 'function') {
+                return factory.createWid(str(chat.id));
+              }
+            } catch (e) {}
+            return chat.id;
+          }
+
+          async function startCall(chatId, isVideo) {
+            var cap = callCapability();
+            if (!cap.available) {
+              postCallFailure(cap.reason || 'calling unavailable');
               return;
             }
             var cols = window.__WAVI_COLS__;
             if (!cols) {
-              post({ type: 'send-result', chatId: chatId, ok: false, error: 'store not ready' });
+              postCallFailure('store not ready');
               return;
             }
             var chat = findChat(cols, chatId);
             if (!chat) {
-              post({ type: 'send-result', chatId: chatId, ok: false, error: 'chat not found' });
+              postCallFailure('chat not found');
               return;
+            }
+            if (chat.isGroup) {
+              postCallFailure('group calling unavailable');
+              return;
+            }
+            var peerName = str(chat.name) || str(chat.id).split('@')[0];
+            callTracker.lastCallId = '';
+            callTracker.connectedAt = 0;
+            callTracker.endedPosted = false;
+            callTracker.lastJson = '';
+            callTracker.pendingSince = Date.now();
+            callTracker.pendingChatId = chatId;
+            post({
+              type: 'call',
+              data: {
+                phase: 'outgoing',
+                available: true,
+                reason: '',
+                callId: '',
+                chatId: chatId,
+                peerName: peerName,
+                outgoing: true,
+                isVideo: !!isVideo,
+                muted: false,
+                connectedAt: 0,
+                error: ''
+              }
+            });
+            try {
+              var stackMod = window.require('WAWebVoipStackInterface');
+              if (stackMod && typeof stackMod.getVoipStackInterface === 'function') {
+                var stack = await stackMod.getVoipStackInterface();
+                if (!stack) {
+                  postCallFailure('voip stack unavailable');
+                  return;
+                }
+              }
+              var startMod = window.require('WAWebVoipStartCall');
+              if (!startMod || typeof startMod.startWAWebVoipCall !== 'function') {
+                postCallFailure('call API unavailable');
+                return;
+              }
+              await startMod.startWAWebVoipCall(
+                callWid(chat),
+                !!isVideo,
+                8,
+                5,
+                null,
+                { entryTrust: 'user_gesture' }
+              );
+            } catch (e) {
+              postCallFailure(sendErrorText(e));
+            }
+          }
+
+          async function getActiveVoipStack() {
+            var mod = window.require('WAWebVoipStackInterface');
+            if (!mod || typeof mod.getVoipStackInterface !== 'function') {
+              throw new Error('voip stack unavailable');
+            }
+            var stack = await mod.getVoipStackInterface();
+            if (!stack) { throw new Error('voip stack unavailable'); }
+            return stack;
+          }
+
+          async function acceptCall() {
+            try {
+              var cap = callCapability();
+              if (!cap.available) { throw new Error(cap.reason || 'calling unavailable'); }
+              var call = activeCallModel();
+              if (!call) { throw new Error('no active call'); }
+              var stack = await getActiveVoipStack();
+              await stack.acceptCall(true, !!call.isVideo);
+              pollCallState();
+            } catch (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            }
+          }
+
+          async function rejectCall() {
+            try {
+              var call = activeCallModel();
+              if (!call) { throw new Error('no active call'); }
+              var stack = await getActiveVoipStack();
+              try { call.userEndedCall = true; } catch (e) {}
+              if (typeof stack.rejectCallWithEndReason === 'function') {
+                await stack.rejectCallWithEndReason(2);
+              } else if (typeof stack.rejectCall === 'function') {
+                await stack.rejectCall();
+              } else {
+                throw new Error('reject API unavailable');
+              }
+              pollCallState();
+            } catch (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            }
+          }
+
+          async function endCall() {
+            try {
+              var call = activeCallModel();
+              if (!call) { return; }
+              var stack = await getActiveVoipStack();
+              try { call.userEndedCall = true; } catch (e) {}
+              await stack.endCall(2, true);
+              pollCallState();
+            } catch (e) {
+              console.log('WAVI end call retry needed: ' + sendErrorText(e));
+            }
+          }
+
+          async function setCallMuted(muted) {
+            try {
+              var call = activeCallModel();
+              if (!call) { throw new Error('no active call'); }
+              var stack = await getActiveVoipStack();
+              var status = await stack.setCallMute(!!muted);
+              if (status) { throw new Error('mute failed: ' + status); }
+              pollCallState();
+            } catch (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            }
+          }
+
+          async function sendText(chatId, text, quotedMessageId, requestId) {
+            var value = String(text == null ? '' : text);
+            if (!value.trim()) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: 'empty message',
+                requestId: requestId
+              });
+              return;
+            }
+            var cols = window.__WAVI_COLS__;
+            if (!cols) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: 'store not ready',
+                requestId: requestId
+              });
+              return;
+            }
+            var chat = findChat(cols, chatId);
+            if (!chat) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: 'chat not found',
+                requestId: requestId
+              });
+              return;
+            }
+            var options = {};
+            if (quotedMessageId) {
+              var quoted = await findMessageAny(cols, chatId, quotedMessageId);
+              if (!quoted) {
+                post({
+                  type: 'send-result',
+                  chatId: chatId,
+                  ok: false,
+                  error: 'quoted message not found',
+                  requestId: requestId
+                });
+                return;
+              }
+              options.quotedMsg = quoted;
             }
             var done = false;
             function finish(ok, error, model) {
@@ -366,7 +924,8 @@ internal object StoreScript {
                 chatId: chatId,
                 ok: !!ok,
                 error: error || '',
-                messageId: messageId
+                messageId: messageId,
+                requestId: requestId
               });
             }
             function handle(result) {
@@ -380,17 +939,451 @@ internal object StoreScript {
             try {
               var mod = window.require('WAWebSendTextMsgChatAction');
               if (mod && typeof mod.sendTextMsgToChat === 'function') {
-                handle(mod.sendTextMsgToChat(chat, value));
+                handle(mod.sendTextMsgToChat(chat, value, options));
                 return;
               }
             } catch (e) {}
             try {
               if (typeof chat.sendMessage === 'function') {
-                handle(chat.sendMessage(value));
+                handle(chat.sendMessage(value, options));
                 return;
               }
             } catch (e) {}
             finish(false, 'send API unavailable');
+          }
+
+          function postActionResult(action, chatId, messageId, ok, error) {
+            post({
+              type: 'action-result',
+              action: action,
+              chatId: chatId,
+              messageId: messageId,
+              ok: !!ok,
+              error: error || ''
+            });
+          }
+
+          var forwardApiPromise = null;
+
+          function ensureForwardApi() {
+            if (forwardApiPromise) { return forwardApiPromise; }
+            forwardApiPromise = (async function () {
+              var loadable = null;
+              try { loadable = window.require('WAWebForwardMessageFlowLoadable'); } catch (e) {}
+              if (loadable && typeof loadable.requireBundle === 'function') {
+                try { await loadable.requireBundle(); } catch (e) {}
+              }
+              var forward = window.require('WAWebForwardMessagesToChat');
+              if (!forward || typeof forward.forwardMessagesToChats !== 'function') {
+                throw new Error('forward API unavailable');
+              }
+              return forward;
+            })();
+            forwardApiPromise.catch(function () { forwardApiPromise = null; });
+            return forwardApiPromise;
+          }
+
+          async function forwardMessage(chatId, messageId, targetChatId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var msg = await findMessageAny(cols, chatId, messageId);
+              if (!msg) { throw new Error('message not found'); }
+              var target = findChat(cols, targetChatId);
+              if (!target) { throw new Error('target chat not found'); }
+              var forward = await ensureForwardApi();
+              await forward.forwardMessagesToChats({
+                msgs: [msg],
+                chats: [target],
+                includeCaption: true
+              });
+              postActionResult('forward', chatId, messageId, true, '');
+            } catch (e) {
+              postActionResult('forward', chatId, messageId, false, sendErrorText(e));
+            }
+          }
+
+          async function reactMessage(chatId, messageId, reaction) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var msg = await findMessageAny(cols, chatId, messageId);
+              if (!msg) { throw new Error('message not found'); }
+              var mod = window.require('WAWebSendReactionMsgAction');
+              if (!mod || typeof mod.sendReactionToMsg !== 'function') {
+                throw new Error('reaction API unavailable');
+              }
+              await mod.sendReactionToMsg(msg, String(reaction == null ? '' : reaction));
+              postActionResult('react', chatId, messageId, true, '');
+            } catch (e) {
+              postActionResult('react', chatId, messageId, false, sendErrorText(e));
+            }
+          }
+
+          async function deleteMessage(chatId, messageId, forEveryone) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var chat = findChat(cols, chatId);
+              if (!chat) { throw new Error('chat not found'); }
+              var msg = await findMessageAny(cols, chatId, messageId);
+              if (!msg) { throw new Error('message not found'); }
+              var mod = window.require('WAWebChatSendMessages');
+              if (!mod) { throw new Error('delete API unavailable'); }
+              if (forEveryone) {
+                if (typeof mod.sendRevokeMsgs !== 'function') {
+                  throw new Error('revoke API unavailable');
+                }
+                await mod.sendRevokeMsgs(
+                  chat,
+                  { type: 'message', list: [msg] },
+                  false
+                );
+              } else {
+                if (typeof mod.sendDeleteMsgs !== 'function') {
+                  throw new Error('delete API unavailable');
+                }
+                await mod.sendDeleteMsgs({
+                  chat_: chat,
+                  clearMedia: false,
+                  record: { type: 'message', list: [msg] }
+                });
+              }
+              postActionResult('delete', chatId, messageId, true, '');
+            } catch (e) {
+              postActionResult('delete', chatId, messageId, false, sendErrorText(e));
+            }
+          }
+
+          async function sendMedia(
+            chatId, url, mime, fileName, caption, asVoice, asDocument, requestId
+          ) {
+            var cols = window.__WAVI_COLS__;
+            if (!cols) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: 'store not ready',
+                requestId: requestId
+              });
+              return;
+            }
+            var chat = findChat(cols, chatId);
+            if (!chat) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: 'chat not found',
+                requestId: requestId
+              });
+              return;
+            }
+            try {
+              var response = await fetch(url, { cache: 'no-store' });
+              if (!response.ok) {
+                throw new Error('file read failed: HTTP ' + response.status);
+              }
+              var blob = await response.blob();
+              var name = fileName || 'attachment';
+              var type = mime || blob.type || 'application/octet-stream';
+              var mediaKind = asVoice
+                ? 'ptt'
+                : type.indexOf('image/') === 0
+                  ? 'image'
+                  : type.indexOf('video/') === 0
+                    ? 'video'
+                    : type.indexOf('audio/') === 0
+                      ? 'audio'
+                      : 'document';
+              var file = new File([blob], name, { type: type, lastModified: Date.now() });
+              var opaqueMod = window.require('WAWebMediaOpaqueData');
+              var prepMod = window.require('WAWebPrepRawMedia');
+              if (!prepMod || typeof prepMod.prepRawMedia !== 'function') {
+                throw new Error('media send API unavailable');
+              }
+              var opaque = await opaqueMod.createFromData(file, file.type);
+              var rawOptions = {
+                asDocument: !!asDocument,
+                isPtt: !!asVoice,
+                maxDimension: mediaKind === 'image' ? 1600 : undefined
+              };
+              var prep = prepMod.prepRawMedia(opaque, rawOptions);
+              await prep.waitForPrep();
+              var options = {
+                caption: caption || '',
+                isViewOnce: false,
+                addEvenWhilePreparing: false,
+                type: mediaKind
+              };
+              var result = prep.sendToChat.length === 1
+                ? prep.sendToChat({ chat: chat, options: options })
+                : prep.sendToChat(chat, options);
+              if (result && typeof result.then === 'function') {
+                await result;
+              }
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: true,
+                error: '',
+                messageId: '',
+                requestId: requestId
+              });
+            } catch (e) {
+              post({
+                type: 'send-result',
+                chatId: chatId,
+                ok: false,
+                error: sendErrorText(e),
+                requestId: requestId
+              });
+            }
+          }
+
+          var avatarFetchActive = 0;
+          var avatarFetchQueue = [];
+          var avatarFetchQueued = {};
+          var avatarBatch = [];
+          var avatarFlushTimer = null;
+
+          function flushAvatarUpdates() {
+            avatarFlushTimer = null;
+            if (!avatarBatch.length) { return; }
+            var data = avatarBatch;
+            avatarBatch = [];
+            post({ type: 'avatars', data: data });
+          }
+
+          function queueAvatarUpdate(id, url) {
+            avatarBatch.push({ id: id, avatarUrl: url || '' });
+            if (!avatarFlushTimer) {
+              avatarFlushTimer = setTimeout(flushAvatarUpdates, 1200);
+            }
+          }
+
+          function prefetchAvatars(cols) {
+            try {
+              if (!cols || !cols.Chat || !cols.Contact) { return; }
+              if (typeof cols.Contact.get !== 'function') { return; }
+              var arr = cols.Chat.getModelsArray() || [];
+              for (var i = 0; i < arr.length; i++) {
+                var chat = arr[i];
+                var id = str(chat && chat.id);
+                if (!id || avatarFetchQueued[id]) { continue; }
+                var contact = contactOf(cols, chat);
+                if (!contact) { continue; }
+                if (avatarUrlOf(chat, contact, cols)) { continue; }
+                if (avatarAttemptFresh(id)) { continue; }
+                avatarFetchQueued[id] = true;
+                avatarFetchQueue.push({ id: id, contact: contact });
+              }
+              pumpAvatarQueue(cols);
+            } catch (e) {}
+          }
+
+          function pumpAvatarQueue(cols) {
+            while (avatarFetchActive < 3 && avatarFetchQueue.length > 0) {
+              startAvatarFetch(cols, avatarFetchQueue.shift());
+            }
+          }
+
+          function startAvatarFetch(cols, item) {
+            avatarFetchActive++;
+            (async function () {
+              var url = '';
+              try {
+                var bridge = window.require('WAWebContactProfilePicThumbBridge');
+                if (bridge && typeof bridge.requestProfilePicFromServer === 'function') {
+                  var result = await Promise.race([
+                    bridge.requestProfilePicFromServer(item.contact),
+                    new Promise(function (resolve) {
+                      setTimeout(function () { resolve(null); }, 10000);
+                    })
+                  ]);
+                  if (result) {
+                    url = str(result.eurl) || str(result.previewEurl);
+                  }
+                }
+              } catch (e) {}
+              avatarAttempts[item.id] = { at: Date.now(), url: url };
+              saveAvatarAttempts();
+              if (url) { queueAvatarUpdate(item.id, url); }
+              delete avatarFetchQueued[item.id];
+              avatarFetchActive--;
+              pumpAvatarQueue(cols);
+              if (avatarFetchActive === 0 && avatarFetchQueue.length === 0) {
+                try { chatsSnapshot(cols); } catch (e) {}
+              }
+            })();
+          }
+
+          function looksBase64(value) {
+            if (!value || value.length < 128) { return false; }
+            var head = value.slice(0, 160).replace(/\s+/g, '');
+            return /^[A-Za-z0-9+/=]+$/.test(head);
+          }
+
+          function statusItemOf(msg) {
+            var type = str(msg.type) || 'chat';
+            var body = str(msg.body);
+            var caption = str(msg.caption);
+            var text = '';
+            var preview = '';
+            if (type === 'chat' || type === 'text') {
+              text = body;
+            } else if (looksBase64(body)) {
+              preview = body;
+              text = caption;
+            } else {
+              preview = mediaPreview(msg, type);
+              text = caption || (isMediaType(type) ? '' : body);
+            }
+            var viewed = false;
+            try {
+              var raw = typeof msg.viewed === 'function' ? msg.viewed() : msg.viewed;
+              viewed = raw === true;
+            } catch (e) {}
+            return {
+              id: str(msg.id),
+              type: type,
+              text: text,
+              preview: preview,
+              caption: caption,
+              timestamp: Number(msg.t) || 0,
+              viewed: viewed
+            };
+          }
+
+          function statusEntryOf(s, cols, idOverride, contactOverride) {
+            var id = idOverride || str(s.id);
+            var contact = contactOverride || null;
+            if (!contact) {
+              try {
+                if (cols && cols.Contact && typeof cols.Contact.get === 'function') {
+                  contact = cols.Contact.get(str(s.id));
+                }
+              } catch (e) {}
+            }
+            try { if (!contact && s && s.contact) { contact = s.contact; } } catch (e) {}
+            var rawItems = [];
+            try {
+              rawItems = s && s.msgs && s.msgs.getModelsArray
+                ? s.msgs.getModelsArray() : [];
+            } catch (e) {}
+            var items = [];
+            var latest = Number(s && s.t) || 0;
+            var unviewed = 0;
+            for (var i = 0; i < rawItems.length; i++) {
+              var item = statusItemOf(rawItems[i]);
+              if (!item.id) { continue; }
+              if (!item.timestamp) { item.timestamp = latest; }
+              if (item.timestamp > latest) { latest = item.timestamp; }
+              if (!item.viewed) { unviewed++; }
+              items.push(item);
+            }
+            items.sort(function (a, b) { return a.timestamp - b.timestamp; });
+            var name = contactNameOf(contact);
+            if (!name) { name = str(s && (s.name || s.pushname || s.id && s.id.user)); }
+            var phone = '';
+            try { phone = str(contact && contact.phoneNumber); } catch (e) {}
+            var about = '';
+            try {
+              about = str(contact && contact.textStatusString) ||
+                (contact && typeof contact.status === 'string' ? contact.status : '');
+            } catch (e) {}
+            var avatarUrl = '';
+            try {
+              if (cols && cols.ProfilePicThumb && typeof cols.ProfilePicThumb.get === 'function') {
+                avatarUrl = thumbUrl(cols.ProfilePicThumb.get(str(s.id)));
+                if (!avatarUrl && contact && contact.phoneNumber) {
+                  avatarUrl = thumbUrl(cols.ProfilePicThumb.get(str(contact.phoneNumber)));
+                }
+              }
+            } catch (e) {}
+            if (!avatarUrl) {
+              try {
+                avatarUrl = avatarUrlOf({ id: str(s && s.id), contact: contact }, contact, cols);
+              } catch (e) {}
+            }
+            return {
+              id: id,
+              name: name,
+              phoneNumber: phone,
+              about: about,
+              avatarUrl: avatarUrl,
+              latestTimestamp: latest,
+              unviewedCount: unviewed,
+              items: items
+            };
+          }
+
+          function meStatusEntry(cols) {
+            try {
+              var meMod = window.require('WAWebUserPrefsMeUser');
+              var pn = '';
+              var lid = '';
+              if (meMod) {
+                if (typeof meMod.getMaybeMePnUser === 'function') {
+                  pn = str(meMod.getMaybeMePnUser());
+                }
+                if (typeof meMod.getMaybeMeLidUser === 'function') {
+                  lid = str(meMod.getMaybeMeLidUser());
+                }
+              }
+              if (!pn && !lid) { return null; }
+              var contact = null;
+              try {
+                contact = (cols.Contact &&
+                  (cols.Contact.get(pn) || cols.Contact.get(lid))) || null;
+              } catch (e) {}
+              var ownStatus = null;
+              try {
+                ownStatus = (cols.Status &&
+                  (cols.Status.get(lid) || cols.Status.get(pn))) || null;
+              } catch (e) {}
+              var entry = statusEntryOf(ownStatus || { id: pn || lid }, cols, '__me__', contact);
+              if (contact) {
+                entry.name = contactNameOf(contact) || entry.name;
+                entry.about = str(contact.textStatusString) || entry.about;
+                entry.phoneNumber = str(contact.phoneNumber) ||
+                  (pn ? pn.replace('@c.us', '') : '');
+              }
+              if (!entry.name) { entry.name = 'My status'; }
+              if (pn || lid) {
+                try {
+                  entry.avatarUrl = entry.avatarUrl ||
+                    avatarUrlOf({ id: pn || lid }, contact, cols);
+                } catch (e) {}
+              }
+              return entry;
+            } catch (e) { return null; }
+          }
+
+          var lastStatusesJson = null;
+          function statusesSnapshot(cols) {
+            try {
+              var out = [];
+              var me = meStatusEntry(cols);
+              var arr = [];
+              try {
+                arr = cols.Status ? cols.Status.getModelsArray() || [] : [];
+              } catch (e) {}
+              for (var i = 0; i < arr.length; i++) {
+                var s = arr[i];
+                if (!s || !s.id) { continue; }
+                out.push(statusEntryOf(s, cols, '', null));
+              }
+              out.sort(function (a, b) { return b.latestTimestamp - a.latestTimestamp; });
+              var payload = { type: 'statuses', me: me, data: out };
+              var json = JSON.stringify(payload);
+              if (json === lastStatusesJson) { return; }
+              lastStatusesJson = json;
+              post(payload);
+            } catch (e) {
+              post({ type: 'error', error: 'statuses: ' + (e && e.message ? e.message : e) });
+            }
           }
 
           var attempts = 0;
@@ -414,7 +1407,11 @@ internal object StoreScript {
 
             window.__WAVI_COLS__ = cols;
             post({ type: 'store-ready' });
+            setInterval(function () {
+              try { pollCallState(); } catch (e) {}
+            }, 1000);
             chatsSnapshot(cols);
+            statusesSnapshot(cols);
 
             var pending = null;
             function scheduleChats() {
@@ -425,9 +1422,30 @@ internal object StoreScript {
               }, 5000);
             }
 
+            var statusesPending = null;
+            function scheduleStatuses() {
+              if (statusesPending) { return; }
+              statusesPending = setTimeout(function () {
+                statusesPending = null;
+                statusesSnapshot(cols);
+              }, 1500);
+            }
+
             try { cols.Chat.on('change', scheduleChats); } catch (e) {}
             try { cols.Chat.on('add', scheduleChats); } catch (e) {}
             try { cols.Chat.on('remove', scheduleChats); } catch (e) {}
+            try {
+              if (cols.ProfilePicThumb && cols.ProfilePicThumb.on) {
+                cols.ProfilePicThumb.on('change', scheduleChats);
+              }
+            } catch (e) {}
+            try {
+              if (cols.Status && cols.Status.on) {
+                cols.Status.on('change', scheduleStatuses);
+                cols.Status.on('add', scheduleStatuses);
+                cols.Status.on('remove', scheduleStatuses);
+              }
+            } catch (e) {}
 
             try {
               if (cols.Msg && cols.Msg.on) {
@@ -441,6 +1459,7 @@ internal object StoreScript {
             } catch (e) {}
 
             setInterval(function () { chatsSnapshot(cols); }, 60000);
+            setInterval(function () { statusesSnapshot(cols); }, 30000);
           }
 
           window.__WAVI_SNAPSHOT__ = function (chatId, limit) {
@@ -455,25 +1474,93 @@ internal object StoreScript {
             } catch (e) {}
           };
 
-          window.__WAVI_SEND_TEXT__ = function (chatId, text) {
+          window.__WAVI_SEND_TEXT__ = function (
+            chatId, text, quotedMessageId, requestId
+          ) {
             try {
-              sendText(chatId, text);
+              sendText(chatId, text, quotedMessageId, requestId);
             } catch (e) {
               post({
                 type: 'send-result',
                 chatId: chatId,
                 ok: false,
-                error: sendErrorText(e)
+                error: sendErrorText(e),
+                requestId: requestId
               });
             }
           };
 
-          window.__WAVI_DOWNLOAD_MEDIA__ = function (chatId, messageId) {
+          window.__WAVI_FORWARD_MESSAGE__ = function (chatId, messageId, targetChatId) {
+            forwardMessage(chatId, messageId, targetChatId);
+          };
+
+          window.__WAVI_REACT_MESSAGE__ = function (chatId, messageId, reaction) {
+            reactMessage(chatId, messageId, reaction);
+          };
+
+          window.__WAVI_DELETE_MESSAGE__ = function (chatId, messageId, forEveryone) {
+            deleteMessage(chatId, messageId, !!forEveryone);
+          };
+
+          window.__WAVI_SEND_MEDIA__ = function (
+            chatId, url, mime, fileName, caption, asVoice, asDocument, requestId
+          ) {
+            sendMedia(
+              chatId, url, mime, fileName, caption, asVoice, asDocument, requestId
+            )
+              .catch(function (e) {
+                post({
+                  type: 'send-result',
+                  chatId: chatId,
+                  ok: false,
+                  error: sendErrorText(e),
+                  requestId: requestId
+                });
+              });
+          };
+
+          window.__WAVI_MARK_READ__ = function (chatId) {
             try {
-              downloadMedia(chatId, messageId);
+              markChatRead(chatId);
+            } catch (e) {}
+          };
+
+          window.__WAVI_DOWNLOAD_MEDIA__ = function (chatId, messageId, requestId) {
+            try {
+              downloadMedia(chatId, messageId, requestId);
             } catch (e) {
-              mediaError(chatId, messageId, sendErrorText(e));
+              mediaError(chatId, messageId, requestId, sendErrorText(e));
             }
+          };
+
+          window.__WAVI_CALL_START__ = function (chatId, isVideo) {
+            startCall(chatId, isVideo).catch(function (e) {
+              postCallFailure(sendErrorText(e));
+            });
+          };
+
+          window.__WAVI_CALL_ACCEPT__ = function () {
+            acceptCall().catch(function (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            });
+          };
+
+          window.__WAVI_CALL_REJECT__ = function () {
+            rejectCall().catch(function (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            });
+          };
+
+          window.__WAVI_CALL_END__ = function () {
+            endCall().catch(function (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            });
+          };
+
+          window.__WAVI_CALL_MUTE__ = function (muted) {
+            setCallMuted(muted).catch(function (e) {
+              postCallState('failed', activeCallModel(), sendErrorText(e));
+            });
           };
 
           init();

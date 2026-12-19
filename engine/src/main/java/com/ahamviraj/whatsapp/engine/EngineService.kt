@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
@@ -21,10 +22,12 @@ import android.util.Log
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import androidx.core.content.ContextCompat
 import com.ahamviraj.whatsapp.core.WaviConstants
-import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.WaviDatabase
+import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,11 +35,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Process-local access to the running engine. Raw web access and the engine
+ * share the `:engine` process, so both can use the same WebView/session.
+ */
+object EngineProcess {
+    @Volatile
+    var service: EngineService? = null
+        internal set
+}
 
 /**
  * Foreground service that owns the hidden WhatsApp Web engine.
@@ -83,11 +95,44 @@ class EngineService : Service() {
     @Volatile
     private var lastError = ""
 
+    @Volatile
+    private var lastCall = CallStateInfo()
+
+    @Volatile
+    private var callNotificationKey = ""
+
     private val notifiedMessageIds = LinkedHashSet<String>()
 
     private val mediaTransfers = ConcurrentHashMap<String, MediaTransfer>()
+    private val deletedMessageIds = ConcurrentHashMap.newKeySet<String>()
 
     private val clients = CopyOnWriteArrayList<Messenger>()
+    private val callForegroundHandler = Handler(Looper.getMainLooper())
+    private var pendingEndCallId = ""
+    private var pendingEndChatId = ""
+    private var pendingEndAt = 0L
+    private val endRetryRunnable = object : Runnable {
+        override fun run() {
+            if (pendingEndAt == 0L) return
+            val call = lastCall
+            val matches = call.isInProgress && (
+                if (pendingEndCallId.isNotBlank()) {
+                    call.callId == pendingEndCallId
+                } else {
+                    pendingEndChatId.isNotBlank() && call.chatId == pendingEndChatId
+                }
+            )
+            if (matches) {
+                Log.i(TAG, "Retrying call end id=${call.callId}")
+                engine.endCall()
+            }
+            if (System.currentTimeMillis() - pendingEndAt > PENDING_END_TIMEOUT_MS) {
+                clearPendingEnd()
+                return
+            }
+            callForegroundHandler.postDelayed(this, PENDING_END_RETRY_MS)
+        }
+    }
 
     private val incomingHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
@@ -109,25 +154,179 @@ class EngineService : Service() {
                 EngineIpc.MSG_SEND_TEXT -> {
                     val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
                     val text = msg.data.getString(EngineIpc.KEY_TEXT).orEmpty()
+                    val quotedMessageId = msg.data.getString(EngineIpc.KEY_QUOTED_MESSAGE_ID)
+                        .orEmpty()
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
                     when {
                         chatId.isBlank() || text.isBlank() ->
-                            broadcastSendResult(chatId, false, "invalid message", "")
+                            broadcastSendResult(
+                                chatId, false, "invalid message", "", requestId
+                            )
                         !storeReady ->
-                            broadcastSendResult(chatId, false, "engine not ready", "")
-                        !engine.sendText(chatId, text) ->
-                            broadcastSendResult(chatId, false, "engine unavailable", "")
+                            broadcastSendResult(
+                                chatId, false, "engine not ready", "", requestId
+                            )
+                        !engine.sendText(chatId, text, quotedMessageId, requestId) ->
+                            broadcastSendResult(
+                                chatId, false, "engine unavailable", "", requestId
+                            )
+                    }
+                }
+                EngineIpc.MSG_MESSAGE_ACTION -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val messageId = msg.data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty()
+                    val action = msg.data.getString(EngineIpc.KEY_ACTION).orEmpty()
+                    when {
+                        chatId.isBlank() || messageId.isBlank() || action.isBlank() ->
+                            broadcastMessageActionResult(
+                                chatId, messageId, action, false, "invalid action"
+                            )
+                        !storeReady ->
+                            broadcastMessageActionResult(
+                                chatId, messageId, action, false, "engine not ready"
+                            )
+                        else -> {
+                            val accepted = when (action) {
+                                "forward" -> engine.forwardMessage(
+                                    chatId,
+                                    messageId,
+                                    msg.data.getString(EngineIpc.KEY_TARGET_CHAT_ID).orEmpty()
+                                )
+                                "react" -> engine.reactToMessage(
+                                    chatId,
+                                    messageId,
+                                    msg.data.getString(EngineIpc.KEY_REACTION).orEmpty()
+                                )
+                                "delete" -> engine.deleteMessage(
+                                    chatId,
+                                    messageId,
+                                    msg.data.getBoolean(EngineIpc.KEY_FOR_EVERYONE)
+                                )
+                                else -> false
+                            }
+                            if (!accepted) {
+                                broadcastMessageActionResult(
+                                    chatId, messageId, action, false, "engine unavailable"
+                                )
+                            }
+                        }
+                    }
+                }
+                EngineIpc.MSG_SEND_MEDIA -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val path = msg.data.getString(EngineIpc.KEY_FILE_PATH).orEmpty()
+                    val fileName = msg.data.getString(EngineIpc.KEY_FILE_NAME)
+                        .orEmpty()
+                        .ifBlank { File(path).name }
+                    val caption = msg.data.getString(EngineIpc.KEY_CAPTION).orEmpty()
+                    val asVoice = msg.data.getBoolean(EngineIpc.KEY_MEDIA_VOICE)
+                    val asDocument = msg.data.getBoolean(EngineIpc.KEY_MEDIA_DOCUMENT)
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    val file = File(path)
+                    val mime = msg.data.getString(EngineIpc.KEY_MIME_TYPE)
+                        .orEmpty()
+                        .ifBlank {
+                            MimeTypeMap.getSingleton()
+                                .getMimeTypeFromExtension(file.extension.lowercase())
+                                .orEmpty()
+                        }
+                        .ifBlank { "application/octet-stream" }
+                    when {
+                        chatId.isBlank() || path.isBlank() ->
+                            broadcastSendResult(chatId, false, "invalid media", "", requestId)
+                        !file.isFile || file.length() <= 0L ->
+                            broadcastSendResult(
+                                chatId, false, "media file not found", "", requestId
+                            )
+                        file.length() > MAX_OUTGOING_MEDIA_BYTES ->
+                            broadcastSendResult(
+                                chatId, false, "media file too large", "", requestId
+                            )
+                        !storeReady ->
+                            broadcastSendResult(
+                                chatId, false, "engine not ready", "", requestId
+                            )
+                        !engine.sendMedia(
+                            chatId,
+                            file,
+                            mime,
+                            fileName,
+                            caption,
+                            asVoice,
+                            asDocument,
+                            requestId
+                        ) -> broadcastSendResult(
+                            chatId, false, "engine unavailable", "", requestId
+                        )
                     }
                 }
                 EngineIpc.MSG_DOWNLOAD_MEDIA -> {
                     val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
                     val messageId = msg.data.getString(EngineIpc.KEY_MESSAGE_ID).orEmpty()
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
                     when {
                         chatId.isBlank() || messageId.isBlank() ->
-                            broadcastMediaResult(messageId, false, error = "invalid media")
+                            broadcastMediaResult(
+                                messageId,
+                                false,
+                                error = "invalid media",
+                                requestId = requestId
+                            )
                         !storeReady ->
-                            broadcastMediaResult(messageId, false, error = "engine not ready")
-                        !engine.downloadMedia(chatId, messageId) ->
-                            broadcastMediaResult(messageId, false, error = "engine unavailable")
+                            broadcastMediaResult(
+                                messageId,
+                                false,
+                                error = "engine not ready",
+                                requestId = requestId
+                            )
+                        !engine.downloadMedia(chatId, messageId, requestId) ->
+                            broadcastMediaResult(
+                                messageId,
+                                false,
+                                error = "engine unavailable",
+                                requestId = requestId
+                            )
+                    }
+                }
+                EngineIpc.MSG_CALL_START -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val video = msg.data.getBoolean(EngineIpc.KEY_CALL_VIDEO)
+                    Log.i(TAG, "Call command=start chat=$chatId video=$video")
+                    clearPendingEnd()
+                    when {
+                        chatId.isBlank() ->
+                            broadcastCallFailure("invalid chat", chatId)
+                        !storeReady ->
+                            broadcastCallFailure("engine not ready", chatId)
+                        !lastCall.available ->
+                            broadcastCallFailure(
+                                lastCall.reason.ifBlank { "calling unavailable" },
+                                chatId
+                            )
+                        !engine.startCall(chatId, video) ->
+                            broadcastCallFailure("engine unavailable", chatId)
+                    }
+                }
+                EngineIpc.MSG_CALL_ACCEPT -> {
+                    Log.i(TAG, "Call command=accept")
+                    clearPendingEnd()
+                    if (!engine.acceptCall()) broadcastCallFailure("engine unavailable")
+                }
+                EngineIpc.MSG_CALL_REJECT -> {
+                    Log.i(TAG, "Call command=reject")
+                    clearPendingEnd()
+                    if (!engine.rejectCall()) broadcastCallFailure("engine unavailable")
+                }
+                EngineIpc.MSG_CALL_END -> {
+                    val callId = msg.data.getString(EngineIpc.KEY_CALL_ID).orEmpty()
+                    Log.i(TAG, "Call command=end id=$callId")
+                    requestCallEnd(callId)
+                }
+                EngineIpc.MSG_CALL_MUTE -> {
+                    val muted = msg.data.getBoolean(EngineIpc.KEY_CALL_MUTE)
+                    Log.i(TAG, "Call command=mute muted=$muted")
+                    if (!engine.setCallMuted(muted)) {
+                        broadcastCallFailure("engine unavailable")
                     }
                 }
                 EngineIpc.MSG_SET_UI_STATE -> {
@@ -138,7 +337,14 @@ class EngineService : Service() {
                     } else {
                         null
                     }
-                    activeChatId?.let(::cancelMessageNotification)
+                    activeChatId?.let { chatId ->
+                        cancelMessageNotification(chatId)
+                        engine.markChatRead(chatId)
+                        serviceScope.launch {
+                            db.chatDao().markRead(chatId)
+                            WaviContentProvider.notifyChats(applicationContext)
+                        }
+                    }
                     broadcastStats()
                 }
                 EngineIpc.MSG_SUBSCRIBE -> {
@@ -148,6 +354,7 @@ class EngineService : Service() {
                         sendStateTo(client)
                         sendQrTo(client)
                         sendStatsTo(client)
+                        sendCallStateTo(client)
                     }
                 }
                 EngineIpc.MSG_UNSUBSCRIBE -> {
@@ -178,9 +385,14 @@ class EngineService : Service() {
             ::onEngineQr,
             ::onStoreEvent
         )
+        EngineProcess.service = this
         acquireWakeLock()
         Log.i(TAG, "EngineService created")
     }
+
+    fun activeWebView(): WebView? = engine.viewForDisplay()
+
+    fun restoreHiddenViewport() = engine.restoreHiddenViewport()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (lastState == "stopped" || lastState == "starting") {
@@ -189,7 +401,45 @@ class EngineService : Service() {
         }
         startAsForeground()
         engine.start()
+        intent?.getStringExtra(WaviConstants.EXTRA_CALL_ACTION)?.let {
+            handleCallAction(intent, it)
+        }
         return START_STICKY
+    }
+
+    private fun handleCallAction(intent: Intent, action: String) {
+        if (!storeReady) return
+        when (action) {
+            WaviConstants.CALL_ACTION_ACCEPT -> {
+                clearPendingEnd()
+                if (!engine.acceptCall()) broadcastCallFailure("engine unavailable")
+            }
+            WaviConstants.CALL_ACTION_REJECT -> {
+                clearPendingEnd()
+                if (!engine.rejectCall()) broadcastCallFailure("engine unavailable")
+            }
+            WaviConstants.CALL_ACTION_END -> {
+                val callId = intent.getStringExtra(WaviConstants.EXTRA_CALL_ID).orEmpty()
+                Log.i(TAG, "Notification call command=end id=$callId")
+                requestCallEnd(callId)
+            }
+        }
+    }
+
+    private fun requestCallEnd(callId: String) {
+        pendingEndCallId = callId
+        pendingEndChatId = lastCall.chatId
+        pendingEndAt = System.currentTimeMillis()
+        engine.endCall()
+        callForegroundHandler.removeCallbacks(endRetryRunnable)
+        callForegroundHandler.postDelayed(endRetryRunnable, PENDING_END_RETRY_MS)
+    }
+
+    private fun clearPendingEnd() {
+        pendingEndCallId = ""
+        pendingEndChatId = ""
+        pendingEndAt = 0L
+        callForegroundHandler.removeCallbacks(endRetryRunnable)
     }
 
     private fun onEngineState(state: String) {
@@ -201,7 +451,9 @@ class EngineService : Service() {
         }
         Log.i(TAG, "state=$state")
         if (state == "loading" || state == "page-started" || state == "renderer-gone") {
+            val wasReady = storeReady
             storeReady = false
+            if (wasReady) resetCallState()
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java)
@@ -233,7 +485,7 @@ class EngineService : Service() {
                         publishStats()
                     }
                     "chats" -> {
-                        val chats = parseChats(obj.optJSONArray("data"))
+                        val chats = StoreEventParser.parseChats(obj.optJSONArray("data"))
                         if (chats.isNotEmpty()) {
                             db.chatDao().upsertAll(chats)
                             WaviContentProvider.notifyChats(applicationContext)
@@ -241,10 +493,35 @@ class EngineService : Service() {
                         Log.i(TAG, "Chats snapshot: ${chats.size}")
                         publishStats()
                     }
+                    "avatars" -> {
+                        val updates = obj.optJSONArray("data")
+                        val now = System.currentTimeMillis()
+                        var changed = 0
+                        if (updates != null) {
+                            for (i in 0 until updates.length()) {
+                                val item = updates.optJSONObject(i) ?: continue
+                                val id = item.optString("id")
+                                val avatarUrl = item.optString("avatarUrl")
+                                if (id.isBlank() || avatarUrl.isBlank()) continue
+                                db.chatDao().updateAvatar(id, avatarUrl, now)
+                                changed++
+                            }
+                        }
+                        if (changed > 0) {
+                            WaviContentProvider.notifyChats(applicationContext)
+                        }
+                        Log.i(TAG, "Avatar updates: $changed")
+                    }
+                    "statuses" -> {
+                        val statuses = StoreEventParser.parseStatuses(obj)
+                        db.statusDao().replaceAll(statuses)
+                        WaviContentProvider.notifyStatuses(applicationContext)
+                        Log.i(TAG, "Statuses snapshot: ${statuses.size}")
+                    }
                     "message" -> {
                         val event = obj.optString("event", "add")
-                        val message = obj.optJSONObject("data")?.toMessageEntity()
-                        if (message != null) {
+                        val message = obj.optJSONObject("data")?.let(StoreEventParser::parseMessage)
+                        if (message != null && !deletedMessageIds.contains(message.id)) {
                             db.messageDao().upsert(message)
                             WaviContentProvider.notifyMessages(applicationContext, message.chatId)
                             if (event == "add") {
@@ -254,7 +531,8 @@ class EngineService : Service() {
                         }
                     }
                     "messages" -> {
-                        val messages = parseMessages(obj.optJSONArray("data"))
+                        val messages = StoreEventParser.parseMessages(obj.optJSONArray("data"))
+                            .filterNot { deletedMessageIds.contains(it.id) }
                         if (messages.isNotEmpty()) {
                             db.messageDao().upsertAll(messages)
                             messages.firstOrNull()?.chatId?.let {
@@ -263,59 +541,130 @@ class EngineService : Service() {
                         }
                         publishStats()
                     }
-                    "send-result" -> {
-                        val chatId = obj.optString("chatId")
-                        val ok = obj.optBoolean("ok")
-                        val error = obj.optString("error")
-                        val messageId = obj.optString("messageId")
+                    "call-capability" -> {
+                        val capability = StoreEventParser.parseCallCapability(obj)
+                        lastCall = lastCall.copy(
+                            available = capability.available,
+                            reason = capability.reason
+                        )
                         Log.i(
                             TAG,
-                            "Send result chat=$chatId ok=$ok" +
-                                if (ok) "" else " error=$error"
+                            "Call capability available=${lastCall.available}" +
+                                if (lastCall.available) "" else " reason=${lastCall.reason}"
                         )
-                        broadcastSendResult(chatId, ok, error, messageId)
+                        broadcastCallState()
+                    }
+                    "call" -> {
+                        val call = obj.optJSONObject("data")
+                            ?.let(StoreEventParser::parseCallState)
+                            ?: CallStateInfo()
+                        applyCallState(call)
+                    }
+                    "send-result" -> {
+                        val result = StoreEventParser.parseSendResult(obj)
+                        Log.i(
+                            TAG,
+                            "Send result chat=${result.chatId} ok=${result.ok}" +
+                                if (result.ok) "" else " error=${result.error}"
+                        )
+                        broadcastSendResult(
+                            result.chatId,
+                            result.ok,
+                            result.error,
+                            result.messageId,
+                            result.requestId
+                        )
+                    }
+                    "action-result" -> {
+                        val result = StoreEventParser.parseActionResult(obj)
+                        Log.i(
+                            TAG,
+                            "Action result action=${result.action} chat=${result.chatId} ok=${result.ok}" +
+                                if (result.ok) "" else " error=${result.error}"
+                        )
+                        if (result.ok && result.action == "delete" && result.messageId.isNotBlank()) {
+                            deletedMessageIds.add(result.messageId)
+                            Log.i(TAG, "Cache delete id=${result.messageId}")
+                            serviceScope.launch {
+                                db.messageDao().deleteById(result.messageId)
+                                publishStats()
+                                WaviContentProvider.notifyMessages(applicationContext, result.chatId)
+                            }
+                        }
+                        broadcastMessageActionResult(
+                            result.chatId,
+                            result.messageId,
+                            result.action,
+                            result.ok,
+                            result.error
+                        )
                     }
                     "media-start" -> {
-                        val messageId = obj.optString("messageId")
-                        val size = obj.optLong("size")
-                        if (messageId.isNotBlank()) {
-                            if (size > MAX_MEDIA_BYTES) {
+                        val start = StoreEventParser.parseMediaStart(obj)
+                        if (start.messageId.isNotBlank() || start.requestId.isNotBlank()) {
+                            if (start.size > MAX_MEDIA_BYTES) {
                                 broadcastMediaResult(
-                                    messageId,
+                                    start.messageId,
                                     false,
-                                    error = "Media too large"
+                                    error = "Media too large",
+                                    requestId = start.requestId
                                 )
                             } else {
-                                mediaTransfers[messageId] = MediaTransfer(
-                                    mimeType = obj.optString("mimeType"),
-                                    data = StringBuilder()
+                                mediaTransfers[
+                                    StoreEventParser.mediaKey(start.messageId, start.requestId)
+                                ] = MediaTransfer(
+                                    messageId = start.messageId,
+                                    requestId = start.requestId,
+                                    mimeType = start.mimeType,
+                                    data = StringBuilder(),
+                                    maxChars = MAX_MEDIA_BASE64_CHARS
                                 )
                             }
                         }
                     }
                     "media-chunk" -> {
-                        val messageId = obj.optString("messageId")
-                        val chunk = obj.optString("data")
-                        mediaTransfers[messageId]?.data?.append(chunk)
+                        val chunk = StoreEventParser.parseMediaChunk(obj)
+                        val key = StoreEventParser.mediaKey(chunk.messageId, chunk.requestId)
+                        val transfer = mediaTransfers[key]
+                        if (transfer != null) {
+                            transfer.data.append(chunk.data)
+                            if (transfer.data.length > transfer.maxChars) {
+                                mediaTransfers.remove(key)
+                                broadcastMediaResult(
+                                    chunk.messageId,
+                                    false,
+                                    error = "Media too large",
+                                    requestId = transfer.requestId
+                                )
+                            }
+                        }
                     }
                     "media-end" -> {
-                        val messageId = obj.optString("messageId")
-                        val transfer = mediaTransfers.remove(messageId)
+                        val end = StoreEventParser.parseMediaEnd(obj)
+                        val transfer = mediaTransfers.remove(
+                            StoreEventParser.mediaKey(end.messageId, end.requestId)
+                        )
                         if (transfer != null) {
-                            finishMediaDownload(messageId, transfer)
+                            finishMediaDownload(
+                                end.messageId.ifBlank { transfer.messageId },
+                                transfer
+                            )
                         }
                     }
                     "media-error" -> {
-                        val messageId = obj.optString("messageId")
-                        mediaTransfers.remove(messageId)
+                        val error = StoreEventParser.parseMediaError(obj)
+                        val transfer = mediaTransfers.remove(
+                            StoreEventParser.mediaKey(error.messageId, error.requestId)
+                        )
                         broadcastMediaResult(
-                            messageId,
+                            error.messageId,
                             false,
-                            error = obj.optString("error").ifBlank { "Media download failed" }
+                            error = error.error,
+                            requestId = error.requestId.ifBlank { transfer?.requestId.orEmpty() }
                         )
                     }
                     "error" -> {
-                        lastError = obj.optString("error").take(MAX_ERROR_LENGTH)
+                        lastError = StoreEventParser.parseError(obj, MAX_ERROR_LENGTH)
                         Log.w(TAG, "Store error: $lastError")
                         publishStats()
                     }
@@ -363,7 +712,13 @@ class EngineService : Service() {
         }
     }
 
-    private fun broadcastSendResult(chatId: String, ok: Boolean, error: String, messageId: String) {
+    private fun broadcastSendResult(
+        chatId: String,
+        ok: Boolean,
+        error: String,
+        messageId: String,
+        requestId: String = ""
+    ) {
         clients.forEach { client ->
             val msg = Message.obtain(null, EngineIpc.MSG_SEND_RESULT)
             msg.data = Bundle().apply {
@@ -371,6 +726,7 @@ class EngineService : Service() {
                 putBoolean(EngineIpc.KEY_OK, ok)
                 putString(EngineIpc.KEY_ERROR, error)
                 putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+                putString(EngineIpc.KEY_REQUEST_ID, requestId)
             }
             try {
                 client.send(msg)
@@ -381,34 +737,77 @@ class EngineService : Service() {
         }
     }
 
+    private fun broadcastMessageActionResult(
+        chatId: String,
+        messageId: String,
+        action: String,
+        ok: Boolean,
+        error: String
+    ) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_MESSAGE_ACTION_RESULT)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_CHAT_ID, chatId)
+                putString(EngineIpc.KEY_MESSAGE_ID, messageId)
+                putString(EngineIpc.KEY_ACTION, action)
+                putBoolean(EngineIpc.KEY_OK, ok)
+                putString(EngineIpc.KEY_ERROR, error)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping action-result client: ${e.message}")
+            }
+        }
+    }
+
     private fun finishMediaDownload(messageId: String, transfer: MediaTransfer) {
         try {
             val bytes = Base64.decode(transfer.data.toString(), Base64.DEFAULT)
             if (bytes.isEmpty()) {
                 Log.w(TAG, "Empty media id=$messageId")
-                broadcastMediaResult(messageId, false, error = "Media download failed")
+                broadcastMediaResult(
+                    messageId,
+                    false,
+                    error = "Media download failed",
+                    requestId = transfer.requestId
+                )
                 return
             }
             if (bytes.size > MAX_MEDIA_BYTES) {
-                broadcastMediaResult(messageId, false, error = "Media too large")
+                broadcastMediaResult(
+                    messageId,
+                    false,
+                    error = "Media too large",
+                    requestId = transfer.requestId
+                )
                 return
             }
             val dir = File(cacheDir, MEDIA_CACHE_DIR).apply { mkdirs() }
             val extension = MimeTypeMap.getSingleton()
                 .getExtensionFromMimeType(transfer.mimeType.substringBefore(';'))
                 ?: "bin"
-            val file = File(dir, "${safeFileName(messageId)}.$extension")
+            val name = StoreEventParser.safeFileName(messageId.ifBlank { transfer.messageId })
+                .ifBlank { "media" }
+            val file = File(dir, "$name.$extension")
             file.writeBytes(bytes)
             Log.i(TAG, "Media saved id=$messageId bytes=${bytes.size}")
             broadcastMediaResult(
                 messageId,
                 true,
                 path = file.absolutePath,
-                mimeType = transfer.mimeType
+                mimeType = transfer.mimeType,
+                requestId = transfer.requestId
             )
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save media", t)
-            broadcastMediaResult(messageId, false, error = "Could not save media")
+            broadcastMediaResult(
+                messageId,
+                false,
+                error = "Could not save media",
+                requestId = transfer.requestId
+            )
         }
     }
 
@@ -417,7 +816,8 @@ class EngineService : Service() {
         ok: Boolean,
         path: String = "",
         mimeType: String = "",
-        error: String = ""
+        error: String = "",
+        requestId: String = ""
     ) {
         clients.forEach { client ->
             val msg = Message.obtain(null, EngineIpc.MSG_MEDIA_RESULT)
@@ -427,6 +827,7 @@ class EngineService : Service() {
                 putString(EngineIpc.KEY_MEDIA_PATH, path)
                 putString(EngineIpc.KEY_MIME_TYPE, mimeType)
                 putString(EngineIpc.KEY_ERROR, error)
+                putString(EngineIpc.KEY_REQUEST_ID, requestId)
             }
             try {
                 client.send(msg)
@@ -437,8 +838,214 @@ class EngineService : Service() {
         }
     }
 
-    private fun safeFileName(messageId: String): String =
-        messageId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
+    private fun applyCallState(call: CallStateInfo) {
+        val sameCall = call.callId.isNotBlank() && call.callId == lastCall.callId
+        val merged = if (sameCall) {
+            call.copy(
+                chatId = call.chatId.ifBlank { lastCall.chatId },
+                peerName = call.peerName.ifBlank { lastCall.peerName },
+                outgoing = if (call.phase == "ended" || call.phase == "failed") {
+                    lastCall.outgoing
+                } else {
+                    call.outgoing
+                },
+                isVideo = call.isVideo || lastCall.isVideo,
+                connectedAt = call.connectedAt.takeIf { it > 0 } ?: lastCall.connectedAt
+            )
+        } else {
+            call
+        }
+        lastCall = merged.copy(
+            phase = merged.phase.ifBlank { "idle" },
+            error = merged.error.take(MAX_ERROR_LENGTH)
+        )
+        if (lastCall.phase == "ended" || lastCall.phase == "idle") {
+            clearPendingEnd()
+        }
+        Log.i(
+            TAG,
+            "Call phase=${lastCall.phase} id=${lastCall.callId} chat=${lastCall.chatId} " +
+                "outgoing=${lastCall.outgoing} video=${lastCall.isVideo} muted=${lastCall.muted}"
+        )
+        broadcastCallState()
+        val key = listOf(
+            lastCall.phase,
+            lastCall.callId,
+            lastCall.chatId,
+            lastCall.peerName,
+            lastCall.muted.toString(),
+            lastCall.error
+        ).joinToString("|")
+        if (key != callNotificationKey) {
+            callNotificationKey = key
+            updateCallNotification()
+        }
+    }
+
+    private fun broadcastCallFailure(error: String, chatId: String = "") {
+        val phase = if (lastCall.isInProgress) lastCall.phase else "failed"
+        applyCallState(
+            lastCall.copy(
+                phase = phase,
+                chatId = chatId.ifBlank { lastCall.chatId },
+                error = error
+            )
+        )
+    }
+
+    private fun broadcastCallState() {
+        clients.forEach { sendCallStateTo(it) }
+    }
+
+    private fun sendCallStateTo(client: Messenger) {
+        val call = lastCall
+        val msg = Message.obtain(null, EngineIpc.MSG_CALL_STATE)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CALL_PHASE, call.phase)
+            putBoolean(EngineIpc.KEY_CALL_AVAILABLE, call.available)
+            putString(EngineIpc.KEY_CALL_REASON, call.reason)
+            putString(EngineIpc.KEY_CALL_ID, call.callId)
+            putString(EngineIpc.KEY_CHAT_ID, call.chatId)
+            putString(EngineIpc.KEY_CALL_PEER_NAME, call.peerName)
+            putBoolean(EngineIpc.KEY_CALL_VIDEO, call.isVideo)
+            putBoolean(EngineIpc.KEY_CALL_OUTGOING, call.outgoing)
+            putBoolean(EngineIpc.KEY_CALL_MUTED, call.muted)
+            putLong(EngineIpc.KEY_CALL_CONNECTED_AT, call.connectedAt)
+            putString(EngineIpc.KEY_CALL_ERROR, call.error)
+        }
+        try {
+            client.send(msg)
+        } catch (e: RemoteException) {
+            clients.remove(client)
+            Log.w(TAG, "Dropping call-state client: ${e.message}")
+        }
+    }
+
+    private fun updateCallNotification() {
+        val call = lastCall
+        if (!call.isRinging && !call.isInProgress) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                callForegroundHandler.post(::updateCallForegroundType)
+            } else {
+                getSystemService(NotificationManager::class.java)
+                    .cancel(WaviConstants.CALLS_NOTIFICATION_ID)
+            }
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            callForegroundHandler.post(::updateCallForegroundType)
+        } else {
+            Log.i(TAG, "Posting call notification phase=${call.phase}")
+            getSystemService(NotificationManager::class.java)
+                .notify(WaviConstants.CALLS_NOTIFICATION_ID, buildCallNotification(call))
+        }
+    }
+
+    private fun buildCallNotification(call: CallStateInfo): Notification {
+        val title = call.peerName.ifBlank { call.chatId.ifBlank { "WhatsApp call" } }
+        val person = Person.Builder()
+            .setName(title)
+            .setImportant(true)
+            .build()
+        val open = callPendingIntent(WaviConstants.CALL_ACTION_OPEN, call, 100)
+        val builder = NotificationCompat.Builder(this, WaviConstants.CALLS_NOTIFICATION_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(callText(call))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(open)
+
+        if (call.isRinging) {
+            builder.setFullScreenIntent(open, true)
+            builder.setStyle(
+                NotificationCompat.CallStyle.forIncomingCall(
+                    person,
+                    callPendingIntent(WaviConstants.CALL_ACTION_REJECT, call, 101),
+                    callPendingIntent(WaviConstants.CALL_ACTION_ACCEPT, call, 102)
+                )
+            )
+        } else {
+            builder.setStyle(
+                NotificationCompat.CallStyle.forOngoingCall(
+                    person,
+                    callPendingIntent(WaviConstants.CALL_ACTION_END, call, 103)
+                )
+            )
+        }
+        return builder.build()
+    }
+
+    private fun callText(call: CallStateInfo): String {
+        val kind = if (call.isVideo) "Video call" else "Voice call"
+        return when (call.phase) {
+            "incoming" -> "Incoming $kind"
+            "outgoing" -> "Calling"
+            "connecting" -> "Connecting"
+            "active" -> if (call.muted) "In call - muted" else "In call"
+            else -> kind
+        }
+    }
+
+    private fun callPendingIntent(
+        action: String,
+        call: CallStateInfo,
+        requestCode: Int
+    ): PendingIntent {
+        if (action == WaviConstants.CALL_ACTION_OPEN ||
+            action == WaviConstants.CALL_ACTION_ACCEPT
+        ) {
+            val activityIntent = Intent()
+                .setClassName(packageName, "com.ahamviraj.whatsapp.CallActivity")
+                .apply {
+                    this.action = "com.ahamviraj.whatsapp.call.$action"
+                    putExtra(WaviConstants.EXTRA_CALL_ACTION, action)
+                    putExtra(WaviConstants.EXTRA_CALL_ID, call.callId)
+                    putExtra(WaviConstants.EXTRA_CALL_CHAT_ID, call.chatId)
+                    putExtra(WaviConstants.EXTRA_CALL_PEER_NAME, call.peerName)
+                    putExtra(WaviConstants.EXTRA_CALL_VIDEO, call.isVideo)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    )
+                }
+            return PendingIntent.getActivity(
+                this,
+                requestCode,
+                activityIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+        val actionIntent = Intent(this, EngineService::class.java).apply {
+            this.action = "com.ahamviraj.whatsapp.call.$action"
+            putExtra(WaviConstants.EXTRA_CALL_ACTION, action)
+            putExtra(WaviConstants.EXTRA_CALL_ID, call.callId)
+            putExtra(WaviConstants.EXTRA_CALL_CHAT_ID, call.chatId)
+            putExtra(WaviConstants.EXTRA_CALL_PEER_NAME, call.peerName)
+            putExtra(WaviConstants.EXTRA_CALL_VIDEO, call.isVideo)
+        }
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            actionIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun resetCallState() {
+        lastCall = CallStateInfo()
+        callNotificationKey = ""
+        getSystemService(NotificationManager::class.java)
+            .cancel(WaviConstants.CALLS_NOTIFICATION_ID)
+        broadcastCallState()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            callForegroundHandler.post(::updateCallForegroundType)
+        }
+    }
 
     private suspend fun notifyMessageIfNeeded(message: MessageEntity) {
         if (message.fromMe) return
@@ -544,70 +1151,6 @@ class EngineService : Service() {
         WaviConstants.MESSAGES_NOTIFICATION_ID_BASE +
             (chatId.hashCode() and 0x7fffffff) % 10_000
 
-    private fun parseChats(array: JSONArray?): List<ChatEntity> {
-        if (array == null) return emptyList()
-        val now = System.currentTimeMillis()
-        return buildList {
-            for (i in 0 until array.length()) {
-                val o = array.optJSONObject(i) ?: continue
-                val id = o.optString("id")
-                if (id.isBlank()) continue
-                add(
-                    ChatEntity(
-                        id = id,
-                        name = o.optString("name"),
-                        isGroup = o.optBoolean("isGroup"),
-                        unreadCount = o.optInt("unreadCount"),
-                        timestamp = o.optLong("timestamp"),
-                        archived = o.optBoolean("archived"),
-                        pinned = o.optBoolean("pinned"),
-                        lastMessageText = o.optString("lastMessageText"),
-                        lastMessageTimestamp = o.optLong("lastMessageTimestamp"),
-                        lastMessageFromMe = o.optBoolean("lastMessageFromMe"),
-                        updatedAt = now
-                    )
-                )
-            }
-        }
-    }
-
-    private fun parseMessages(array: JSONArray?): List<MessageEntity> {
-        if (array == null) return emptyList()
-        val now = System.currentTimeMillis()
-        return buildList {
-            for (i in 0 until array.length()) {
-                val o = array.optJSONObject(i) ?: continue
-                add(o.toMessageEntity(now) ?: continue)
-            }
-        }
-    }
-
-    private fun JSONObject.toMessageEntity(now: Long = System.currentTimeMillis()): MessageEntity? {
-        val id = optString("id")
-        val chatId = optString("chatId")
-        if (id.isBlank() || chatId.isBlank()) return null
-        return MessageEntity(
-            id = id,
-            chatId = chatId,
-            fromMe = optBoolean("fromMe"),
-            timestamp = optLong("timestamp"),
-            type = optString("type", "unknown"),
-            body = optString("body"),
-            senderId = optString("senderId"),
-            isForwarded = optBoolean("isForwarded"),
-            ack = optInt("ack"),
-            updatedAt = now,
-            caption = optString("caption"),
-            thumbnail = optString("thumbnail"),
-            mimeType = optString("mimeType"),
-            mediaWidth = optInt("mediaWidth"),
-            mediaHeight = optInt("mediaHeight"),
-            mediaDuration = optInt("mediaDuration"),
-            fileName = optString("fileName"),
-            mediaSize = optLong("mediaSize")
-        )
-    }
-
     private fun broadcastState() {
         clients.forEach { sendStateTo(it) }
     }
@@ -651,6 +1194,7 @@ class EngineService : Service() {
         lastChatCount = 0
         lastMessageCount = 0
         synchronized(notifiedMessageIds) { notifiedMessageIds.clear() }
+        resetCallState()
         broadcastState()
         broadcastQr()
         broadcastStats()
@@ -668,6 +1212,53 @@ class EngineService : Service() {
             )
         } else {
             startForeground(WaviConstants.ENGINE_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateCallForegroundType() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val hasCall = lastCall.isInProgress
+        val usesMicrophone = hasCall && lastCall.phase != "incoming"
+        val microphoneAllowed = ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val type = if (usesMicrophone && microphoneAllowed) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        }
+        val notificationId = if (hasCall) {
+            WaviConstants.CALLS_NOTIFICATION_ID
+        } else {
+            WaviConstants.ENGINE_NOTIFICATION_ID
+        }
+        val notification = if (hasCall) {
+            buildCallNotification(lastCall)
+        } else {
+            buildNotification(lastState)
+        }
+        try {
+            startForeground(notificationId, notification, type)
+            getSystemService(NotificationManager::class.java).cancel(
+                if (hasCall) {
+                    WaviConstants.ENGINE_NOTIFICATION_ID
+                } else {
+                    WaviConstants.CALLS_NOTIFICATION_ID
+                }
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not update foreground service type", t)
+            try {
+                startForeground(
+                    notificationId,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } catch (fallback: Throwable) {
+                Log.w(TAG, "Foreground fallback failed", fallback)
+            }
         }
     }
 
@@ -691,6 +1282,21 @@ class EngineService : Service() {
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
             createMessageChannel()
+            createCallChannel()
+        }
+    }
+
+    private fun createCallChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                WaviConstants.CALLS_NOTIFICATION_CHANNEL,
+                "Calls",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming and ongoing WhatsApp calls"
+                enableVibration(true)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
@@ -728,10 +1334,16 @@ class EngineService : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "EngineService destroyed")
+        if (EngineProcess.service === this) {
+            EngineProcess.service = null
+        }
         engine.stop()
+        clearPendingEnd()
         releaseWakeLock()
         clients.clear()
         lastQr = null
+        getSystemService(NotificationManager::class.java)
+            .cancel(WaviConstants.CALLS_NOTIFICATION_ID)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -739,14 +1351,19 @@ class EngineService : Service() {
     override fun onBind(intent: Intent?): IBinder = messenger.binder
 
     private data class MediaTransfer(
+        val messageId: String,
+        val requestId: String,
         val mimeType: String,
-        val data: StringBuilder
+        val data: StringBuilder,
+        val maxChars: Int
     )
 
     private companion object {
         const val TAG = "EngineService"
         const val MEDIA_CACHE_DIR = "media"
         const val MAX_MEDIA_BYTES = 12L * 1024L * 1024L
+        val MAX_MEDIA_BASE64_CHARS = ((MAX_MEDIA_BYTES + 2) / 3 * 4 + 4096).toInt()
+        const val MAX_OUTGOING_MEDIA_BYTES = 100L * 1024L * 1024L
 
         /**
          * Keeps the CPU awake so the page's timers and WebSocket keep-alive keep
@@ -758,5 +1375,7 @@ class EngineService : Service() {
         const val MAX_ERROR_LENGTH = 200
         const val MAX_NOTIFIED_IDS = 256
         const val MAX_NOTIFICATION_BODY_LENGTH = 240
+        const val PENDING_END_RETRY_MS = 1200L
+        const val PENDING_END_TIMEOUT_MS = 12000L
     }
 }

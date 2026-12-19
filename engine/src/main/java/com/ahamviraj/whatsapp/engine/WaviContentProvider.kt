@@ -12,6 +12,7 @@ import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
 import com.ahamviraj.whatsapp.core.db.SearchResultKind
+import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.db.WaviDatabase
 import kotlinx.coroutines.runBlocking
 
@@ -31,6 +32,7 @@ class WaviContentProvider : ContentProvider() {
         addURI(WaviContract.AUTHORITY, "${WaviContract.PATH_MESSAGES}/*", MATCH_MESSAGES)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_SEARCH, MATCH_SEARCH)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATS, MATCH_STATS)
+        addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATUSES, MATCH_STATUSES)
     }
 
     override fun onCreate(): Boolean = true
@@ -66,6 +68,7 @@ class WaviContentProvider : ContentProvider() {
             chats = runBlocking { db.chatDao().count() },
             messages = runBlocking { db.messageDao().count() }
         )
+        MATCH_STATUSES -> statusesCursor(runBlocking { db.statusDao().getAll() })
         else -> throw IllegalArgumentException("Unknown URI: $uri")
     }
 
@@ -74,6 +77,7 @@ class WaviContentProvider : ContentProvider() {
         MATCH_MESSAGES -> WaviContract.MIME_MESSAGES
         MATCH_SEARCH -> WaviContract.MIME_SEARCH
         MATCH_STATS -> WaviContract.MIME_STATS
+        MATCH_STATUSES -> WaviContract.MIME_STATUSES
         else -> null
     }
 
@@ -105,7 +109,10 @@ class WaviContentProvider : ContentProvider() {
                         chat.lastMessageText,
                         chat.lastMessageTimestamp,
                         if (chat.lastMessageFromMe) 1 else 0,
-                        chat.updatedAt
+                        chat.updatedAt,
+                        chat.avatarUrl,
+                        chat.phoneNumber,
+                        chat.about
                     )
                 )
             }
@@ -204,11 +211,31 @@ class WaviContentProvider : ContentProvider() {
             addRow(arrayOf<Any?>(chats, messages))
         }
 
+    private fun statusesCursor(statuses: List<StatusEntity>): Cursor =
+        MatrixCursor(STATUS_COLUMNS, statuses.size).apply {
+            statuses.forEach { status ->
+                addRow(
+                    arrayOf<Any?>(
+                        status.id,
+                        status.name,
+                        status.phoneNumber,
+                        status.about,
+                        status.avatarUrl,
+                        status.latestTimestamp,
+                        status.unviewedCount,
+                        status.itemsJson,
+                        status.updatedAt
+                    )
+                )
+            }
+        }
+
     companion object {
         private const val MATCH_CHATS = 1
         private const val MATCH_MESSAGES = 2
         private const val MATCH_SEARCH = 3
         private const val MATCH_STATS = 4
+        private const val MATCH_STATUSES = 5
 
         private val CHAT_COLUMNS = arrayOf(
             "id",
@@ -221,7 +248,10 @@ class WaviContentProvider : ContentProvider() {
             "lastMessageText",
             "lastMessageTimestamp",
             "lastMessageFromMe",
-            "updatedAt"
+            "updatedAt",
+            "avatarUrl",
+            "phoneNumber",
+            "about"
         )
 
         private val MESSAGE_COLUMNS = arrayOf(
@@ -259,12 +289,28 @@ class WaviContentProvider : ContentProvider() {
 
         private val STATS_COLUMNS = arrayOf("chatCount", "messageCount")
 
+        private val STATUS_COLUMNS = arrayOf(
+            "id",
+            "name",
+            "phoneNumber",
+            "about",
+            "avatarUrl",
+            "latestTimestamp",
+            "unviewedCount",
+            "itemsJson",
+            "updatedAt"
+        )
+
         fun notifyChats(context: Context) {
             context.contentResolver.notifyChange(WaviContract.chatsUri(), null)
         }
 
         fun notifyMessages(context: Context, chatId: String) {
             context.contentResolver.notifyChange(WaviContract.messagesUri(chatId), null)
+        }
+
+        fun notifyStatuses(context: Context) {
+            context.contentResolver.notifyChange(WaviContract.statusesUri(), null)
         }
     }
 }
