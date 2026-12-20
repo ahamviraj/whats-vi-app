@@ -18,6 +18,7 @@ data class ChatEntity(
     val lastMessageFromMe: Boolean,
     val updatedAt: Long,
     @ColumnInfo(defaultValue = "''") val avatarUrl: String = "",
+    @ColumnInfo(defaultValue = "''") val avatarFullUrl: String = "",
     @ColumnInfo(defaultValue = "''") val phoneNumber: String = "",
     @ColumnInfo(defaultValue = "''") val about: String = ""
 )

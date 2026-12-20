@@ -143,6 +143,7 @@ internal object StoreEventParser {
                         lastMessageFromMe = o.optBoolean("lastMessageFromMe"),
                         updatedAt = now,
                         avatarUrl = o.optString("avatarUrl"),
+                        avatarFullUrl = o.optString("avatarFullUrl"),
                         phoneNumber = o.optString("phoneNumber"),
                         about = o.optString("about")
                     )

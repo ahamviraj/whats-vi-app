@@ -111,6 +111,7 @@ class WaviContentProvider : ContentProvider() {
                         if (chat.lastMessageFromMe) 1 else 0,
                         chat.updatedAt,
                         chat.avatarUrl,
+                        chat.avatarFullUrl,
                         chat.phoneNumber,
                         chat.about
                     )
@@ -251,6 +252,7 @@ class WaviContentProvider : ContentProvider() {
             "lastMessageFromMe",
             "updatedAt",
             "avatarUrl",
+            "avatarFullUrl",
             "phoneNumber",
             "about"
         )

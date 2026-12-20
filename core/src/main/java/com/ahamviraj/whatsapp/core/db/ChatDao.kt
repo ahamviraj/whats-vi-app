@@ -28,8 +28,16 @@ interface ChatDao {
     @Query("UPDATE chats SET unreadCount = 0 WHERE id = :id")
     suspend fun markRead(id: String)
 
-    @Query("UPDATE chats SET avatarUrl = :avatarUrl, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun updateAvatar(id: String, avatarUrl: String, updatedAt: Long)
+    @Query(
+        "UPDATE chats SET avatarUrl = :avatarUrl, avatarFullUrl = :avatarFullUrl, " +
+            "updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateAvatar(
+        id: String,
+        avatarUrl: String,
+        avatarFullUrl: String,
+        updatedAt: Long
+    )
 
     @Upsert
     suspend fun upsertAll(chats: List<ChatEntity>)

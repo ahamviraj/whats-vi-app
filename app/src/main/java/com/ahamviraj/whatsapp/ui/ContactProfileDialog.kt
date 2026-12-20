@@ -215,6 +215,7 @@ private fun ExpandedProfilePicture(
     onCollapse: () -> Unit
 ) {
     val name = chat.name.ifBlank { chat.id }
+    val fullAvatarUrl = chat.avatarFullUrl.ifBlank { chat.avatarUrl }
     val gradient = listOf(Green, Color(0xFF2FCB8A))
     Box(
         modifier = Modifier
@@ -234,9 +235,9 @@ private fun ExpandedProfilePicture(
                     .background(Brush.linearGradient(gradient)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!chat.avatarUrl.isNullOrBlank()) {
+                if (fullAvatarUrl.isNotBlank()) {
                     AsyncImage(
-                        model = chat.avatarUrl,
+                        model = fullAvatarUrl,
                         contentDescription = name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

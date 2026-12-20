@@ -64,6 +64,7 @@ class WaviDatabaseMigrationTest {
             assertEquals(false, chat.lastMessageFromMe)
             assertEquals(1_700_000_002_000L, chat.updatedAt)
             assertEquals("", chat.avatarUrl)
+            assertEquals("", chat.avatarFullUrl)
             assertEquals("", chat.phoneNumber)
             assertEquals("", chat.about)
 
@@ -110,6 +111,7 @@ class WaviDatabaseMigrationTest {
             assertEquals("Bob", chat.name)
             assertEquals(3, chat.unreadCount)
             assertEquals("", chat.avatarUrl)
+            assertEquals("", chat.avatarFullUrl)
             assertEquals("", chat.phoneNumber)
             assertEquals("", chat.about)
 
@@ -144,6 +146,7 @@ class WaviDatabaseMigrationTest {
             val chat = database.chatDao().get("chat-3")!!
             assertEquals("Carol", chat.name)
             assertEquals("legacy-avatar.png", chat.avatarUrl)
+            assertEquals("", chat.avatarFullUrl)
             assertEquals("", chat.phoneNumber)
             assertEquals("", chat.about)
 
@@ -245,6 +248,27 @@ class WaviDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration5To6AddsAvatarFullUrlColumnWithEmptyDefault() {
+        val dbName = createLegacyDatabase(version = 3) { db ->
+            insertV3Chat(db, id = "chat-5-6", name = "Grace", avatarUrl = "preview.png")
+        }
+
+        val helper = openLegacySupportDatabase(dbName, version = 5)
+        try {
+            val db = helper.writableDatabase
+            WaviDatabase.MIGRATION_5_6.migrate(db)
+
+            db.query("SELECT avatarUrl, avatarFullUrl FROM chats WHERE id = 'chat-5-6'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("preview.png", cursor.getString(0))
+                assertEquals("", cursor.getString(1))
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
     private fun sampleStatus(id: String): StatusEntity = StatusEntity(
         id = id,
         name = "Status $id",
@@ -263,7 +287,7 @@ class WaviDatabaseMigrationTest {
             WaviDatabase::class.java,
             dbName
         )
-            .addMigrations(*WaviDatabase.MIGRATIONS_1_5)
+            .addMigrations(*WaviDatabase.MIGRATIONS_1_6)
             .allowMainThreadQueries()
             .build()
         openDatabases += database

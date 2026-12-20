@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ChatEntity::class, MessageEntity::class, StatusEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class WaviDatabase : RoomDatabase() {
@@ -93,6 +93,14 @@ abstract class WaviDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE chats ADD COLUMN avatarFullUrl TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         internal val MIGRATIONS_1_4 = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         internal val MIGRATIONS_1_5 = arrayOf(
@@ -102,6 +110,14 @@ abstract class WaviDatabase : RoomDatabase() {
             MIGRATION_4_5
         )
 
+        internal val MIGRATIONS_1_6 = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6
+        )
+
         fun get(context: Context): WaviDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -109,7 +125,7 @@ abstract class WaviDatabase : RoomDatabase() {
                     WaviDatabase::class.java,
                     "wavi.db"
                 )
-                    .addMigrations(*MIGRATIONS_1_5)
+                    .addMigrations(*MIGRATIONS_1_6)
                     .build()
                     .also { instance = it }
             }

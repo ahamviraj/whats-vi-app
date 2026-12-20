@@ -504,7 +504,9 @@ class EngineService : Service() {
                                 val id = item.optString("id")
                                 val avatarUrl = item.optString("avatarUrl")
                                 if (id.isBlank() || avatarUrl.isBlank()) continue
-                                db.chatDao().updateAvatar(id, avatarUrl, now)
+                                val avatarFullUrl = item.optString("avatarFullUrl")
+                                    .ifBlank { avatarUrl }
+                                db.chatDao().updateAvatar(id, avatarUrl, avatarFullUrl, now)
                                 changed++
                             }
                         }

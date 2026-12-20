@@ -116,6 +116,16 @@ internal object StoreScript {
               str(thumb.previewEurl) || str(thumb.eurl);
           }
 
+          function fullThumbUrl(thumb) {
+            if (!thumb) { return ''; }
+            return str(thumb.__x_eurl) || str(thumb.__x_previewEurl) ||
+              str(thumb.eurl) || str(thumb.previewEurl);
+          }
+
+          function thumbHasUrl(thumb) {
+            return !!(thumbUrl(thumb) || fullThumbUrl(thumb));
+          }
+
           function contactNameOf(contact) {
             if (!contact) { return ''; }
             return str(contact.name) || str(contact.pushname) ||
@@ -136,39 +146,65 @@ internal object StoreScript {
             return Date.now() - (rec.at || 0) < ttl;
           }
 
-          function avatarUrlOf(chat, contact, cols) {
+          function profilePicThumbOf(chat, contact, cols) {
             var id = str(chat && chat.id);
             try {
-              var thumb = chat && (
-                chat.profilePicThumb ||
-                chat.__x_profilePicThumb ||
-                (chat.contact && chat.contact.__x_profilePicThumb) ||
-                (chat.groupMetadata && chat.groupMetadata.__x_profilePicThumb)
-              );
-              var url = thumbUrl(thumb);
-              if (url) { return url; }
+              var candidates = [];
+              if (chat) {
+                candidates.push(chat.profilePicThumb);
+                candidates.push(chat.__x_profilePicThumb);
+                if (chat.contact) { candidates.push(chat.contact.__x_profilePicThumb); }
+                if (chat.groupMetadata) {
+                  candidates.push(chat.groupMetadata.__x_profilePicThumb);
+                }
+              }
               if (contact) {
-                url = thumbUrl(contact.__x_profilePicThumb || contact.profilePicThumb);
-                if (url) { return url; }
+                candidates.push(contact.__x_profilePicThumb);
+                candidates.push(contact.profilePicThumb);
+              }
+              for (var i = 0; i < candidates.length; i++) {
+                if (candidates[i] && thumbHasUrl(candidates[i])) {
+                  return candidates[i];
+                }
               }
               if (cols && cols.ProfilePicThumb && typeof cols.ProfilePicThumb.get === 'function') {
-                url = thumbUrl(cols.ProfilePicThumb.get(id));
-                if (url) { return url; }
+                var ids = [id];
                 if (contact) {
                   var contactId = str(contact.id);
-                  if (contactId && contactId !== id) {
-                    url = thumbUrl(cols.ProfilePicThumb.get(contactId));
-                    if (url) { return url; }
-                  }
+                  if (contactId && contactId !== id) { ids.push(contactId); }
                   var phone = str(contact.phoneNumber);
-                  if (phone && phone !== id && phone !== contactId) {
-                    url = thumbUrl(cols.ProfilePicThumb.get(phone));
-                    if (url) { return url; }
-                  }
+                  if (phone && phone !== id && phone !== contactId) { ids.push(phone); }
+                }
+                for (var j = 0; j < ids.length; j++) {
+                  var thumb = cols.ProfilePicThumb.get(ids[j]);
+                  if (thumb && thumbHasUrl(thumb)) { return thumb; }
                 }
               }
             } catch (e) {}
+            return null;
+          }
+
+          function avatarUrlOf(chat, contact, cols) {
+            var id = str(chat && chat.id);
+            try {
+              var url = thumbUrl(profilePicThumbOf(chat, contact, cols));
+              if (url) { return url; }
+            } catch (e) {}
             return cachedAvatarUrl(id);
+          }
+
+          function avatarFullUrlOf(chat, contact, cols) {
+            var id = str(chat && chat.id);
+            try {
+              var url = fullThumbUrl(profilePicThumbOf(chat, contact, cols));
+              if (url) { return url; }
+            } catch (e) {}
+            var rec = avatarAttempts[id];
+            if (rec) {
+              var full = rec.fullUrl || rec.url || '';
+              if (full && Date.now() - (rec.at || 0) <= AVATAR_URL_TTL) { return full; }
+            }
+            return '';
           }
 
           function serializeChat(chat, cols) {
@@ -218,6 +254,7 @@ internal object StoreScript {
                 lastMessageTimestamp: last ? (last.t || 0) : 0,
                 lastMessageFromMe: last ? !!(last.id && last.id.fromMe) : false,
                 avatarUrl: avatarUrlOf(chat, contact, cols),
+                avatarFullUrl: avatarFullUrlOf(chat, contact, cols),
                 phoneNumber: phoneNumber,
                 about: about
               };
@@ -271,11 +308,117 @@ internal object StoreScript {
             return entries;
           }
 
+          var reactionCache = {};
+          var reactionPostSeq = {};
+          var messageSnapshotSeq = {};
+
+          function hasOwnProp(obj, key) {
+            return Object.prototype.hasOwnProperty.call(obj, key);
+          }
+
+          function reactionsJsonFromRows(rows) {
+            var merged = [];
+            if (!rows || !rows.length) { return ''; }
+            for (var i = 0; i < rows.length; i++) {
+              var row = rows[i];
+              if (!row) { continue; }
+              try {
+                if (row.orphan === 1 || row.orphan === true) { continue; }
+                var emoji = str(row.reactionText) ||
+                  str(row.aggregateEmoji || row.emoji);
+                if (!emoji) { continue; }
+                var sender = str(
+                  row.senderUserJid || row.sender || row.jid
+                );
+                var found = null;
+                for (var j = 0; j < merged.length; j++) {
+                  if (merged[j].emoji === emoji) { found = merged[j]; break; }
+                }
+                if (!found) {
+                  found = { emoji: emoji, senders: [] };
+                  merged.push(found);
+                }
+                if (sender && found.senders.indexOf(sender) < 0) {
+                  found.senders.push(sender);
+                }
+              } catch (e) {}
+            }
+            if (!merged.length) { return ''; }
+            return JSON.stringify(merged);
+          }
+
+          function reactionsJsonFromAggregate(agg) {
+            var out = [];
+            if (!agg) { return ''; }
+            try {
+              var entries = [];
+              if (agg.reactions && typeof agg.reactions.length === 'number') {
+                entries = agg.reactions;
+              } else if (agg.length !== undefined && agg.length) {
+                for (var i = 0; i < agg.length; i++) { entries.push(agg[i]); }
+              } else {
+                entries.push(agg);
+              }
+              for (var k = 0; k < entries.length; k++) {
+                var entry = entries[k];
+                var emoji = reactionTextOf(entry);
+                if (!emoji) { continue; }
+                out.push({
+                  emoji: emoji,
+                  senders: reactionSendersOf(entry)
+                });
+              }
+            } catch (e) {}
+            return out.length ? JSON.stringify(out) : '';
+          }
+
+          async function fetchReactionsForIds(ids) {
+            var map = {};
+            var ok = false;
+            if (!ids || !ids.length) { return { ok: true, map: map }; }
+            for (var i = 0; i < ids.length; i++) { map[ids[i]] = ''; }
+            try {
+              var db = window.require ? window.require('WAWebDBGetReactions') : null;
+              if (db && typeof db.getAllReactionsFromParentMsgs === 'function') {
+                var rows = await db.getAllReactionsFromParentMsgs(ids);
+                var grouped = {};
+                if (rows && rows.length) {
+                  for (var r = 0; r < rows.length; r++) {
+                    var parent = str(rows[r] && rows[r].parentMsgKey);
+                    if (!parent) { continue; }
+                    if (!grouped[parent]) { grouped[parent] = []; }
+                    grouped[parent].push(rows[r]);
+                  }
+                }
+                for (var m = 0; m < ids.length; m++) {
+                  var id = ids[m];
+                  map[id] = grouped[id] ? reactionsJsonFromRows(grouped[id]) : '';
+                }
+                ok = true;
+              } else if (db && typeof db.getReactions === 'function') {
+                for (var n = 0; n < ids.length; n++) {
+                  var mid = ids[n];
+                  try {
+                    var agg = await db.getReactions(mid);
+                    map[mid] = reactionsJsonFromAggregate(agg);
+                  } catch (e) {
+                    map[mid] = '';
+                  }
+                }
+                ok = true;
+              }
+            } catch (e) { ok = false; }
+            return { ok: ok, map: map };
+          }
+
           function reactionsOf(msg) {
            try {
             if (!msg) { return ''; }
             var id = '';
             try { id = str(msg.id); } catch (e) {}
+            if (id && hasOwnProp(reactionCache, id)) {
+              return reactionCache[id];
+            }
             var entries = reactionEntriesOf(msg);
             if (!entries.length) {
               try {
@@ -352,11 +495,13 @@ internal object StoreScript {
                 merged.push({ emoji: e2.emoji, senders: e2.senders.slice() });
               }
             }
-            return JSON.stringify(merged);
+            var json = JSON.stringify(merged);
+            if (id) { reactionCache[id] = json; }
+            return json;
            } catch (e) { return ''; }
           }
 
-          function serializeMessage(msg, fallbackChatId) {
+          function serializeMessage(msg, fallbackChatId, reactionsOverride) {
             try {
               var id = msg.id || {};
               var type = str(msg.type) || 'unknown';
@@ -381,19 +526,63 @@ internal object StoreScript {
                 mediaDuration: Number(msg.duration || md.duration || ci.duration || 0),
                 fileName: str(msg.filename) || str(md.filename) || str(ci.filename),
                 mediaSize: Number(msg.size || md.size || ci.size || 0),
-                reactions: reactionsOf(msg)
+                reactions: reactionsOverride !== undefined
+                  ? reactionsOverride
+                  : reactionsOf(msg)
               };
             } catch (e) { return null; }
           }
 
           function postMessage(msg, event) {
-            var chatId = str(msg && msg.id && msg.id.remote);
-            var m = serializeMessage(msg, chatId);
-            if (m && m.id && m.chatId) {
-              post({ type: 'message', event: event || 'add', data: m });
+            try {
+              if (!msg) { return false; }
+              var chatId = str(msg && msg.id && msg.id.remote);
+              var msgId = str(msg && msg.id);
+              if (!msgId || !chatId) { return false; }
+              var ev = event || 'add';
+              var seq = (reactionPostSeq[msgId] || 0) + 1;
+              reactionPostSeq[msgId] = seq;
+              var hasRx = false;
+              try { hasRx = !!msg.hasReaction; } catch (e) {}
+              if (!hasRx) {
+                reactionCache[msgId] = '';
+                var immediate = serializeMessage(msg, chatId, '');
+                if (immediate && immediate.id && immediate.chatId) {
+                  post({ type: 'message', event: ev, data: immediate });
+                  return true;
+                }
+                return false;
+              }
+              var publish = async function () {
+                var fetched = await fetchReactionsForIds([msgId]);
+                var override = '';
+                if (fetched.ok) {
+                  override = hasOwnProp(fetched.map, msgId)
+                    ? fetched.map[msgId] : '';
+                  reactionCache[msgId] = override;
+                  if (!override) {
+                    await new Promise(function (resolve) {
+                      setTimeout(resolve, 250);
+                    });
+                    var retry = await fetchReactionsForIds([msgId]);
+                    if (retry.ok) {
+                      override = hasOwnProp(retry.map, msgId)
+                        ? retry.map[msgId] : '';
+                      reactionCache[msgId] = override;
+                    }
+                  }
+                } else {
+                  override = reactionsOf(msg);
+                }
+                if (reactionPostSeq[msgId] !== seq) { return; }
+                var m = serializeMessage(msg, chatId, override);
+                if (m && m.id && m.chatId) {
+                  post({ type: 'message', event: ev, data: m });
+                }
+              };
+              publish();
               return true;
-            }
-            return false;
+            } catch (e) { return false; }
           }
 
           function chatsSnapshot(cols) {
@@ -416,9 +605,11 @@ internal object StoreScript {
           }
 
           var messageSnapshotRequests = {};
-          function messagesSnapshot(cols, chatId, limit) {
+          async function messagesSnapshot(cols, chatId, limit) {
             try {
               messageSnapshotRequests[chatId] = limit || 50;
+              var seq = (messageSnapshotSeq[chatId] || 0) + 1;
+              messageSnapshotSeq[chatId] = seq;
               var arr = cols.Chat.getModelsArray() || [];
               var chat = null;
               for (var i = 0; i < arr.length; i++) {
@@ -428,9 +619,36 @@ internal object StoreScript {
               var msgs = chat.msgs;
               var list = msgs && msgs.getModelsArray ? msgs.getModelsArray() : [];
               var start = Math.max(0, list.length - (limit || 50));
+              var idsToFetch = [];
+              var hasReactionById = {};
+              for (var f = start; f < list.length; f++) {
+                var mid = str(list[f] && list[f].id);
+                if (!mid) { continue; }
+                var hasRx = false;
+                try { hasRx = !!list[f].hasReaction; } catch (e) {}
+                hasReactionById[mid] = hasRx;
+                if (hasRx) { idsToFetch.push(mid); }
+              }
+              var fetched = idsToFetch.length
+                ? await fetchReactionsForIds(idsToFetch)
+                : { ok: true, map: {} };
+              if (messageSnapshotSeq[chatId] !== seq) { return; }
               var out = [];
               for (var j = start; j < list.length; j++) {
-                var m = serializeMessage(list[j], chatId);
+                var item = list[j];
+                var itemId = str(item && item.id);
+                var override;
+                if (!hasReactionById[itemId]) {
+                  override = '';
+                  if (itemId) { reactionCache[itemId] = ''; }
+                } else if (fetched.ok) {
+                  override = hasOwnProp(fetched.map, itemId)
+                    ? fetched.map[itemId] : '';
+                  if (itemId) { reactionCache[itemId] = override; }
+                } else {
+                  override = reactionsOf(item);
+                }
+                var m = serializeMessage(item, chatId, override);
                 if (m && m.id) { out.push(m); }
               }
               post({ type: 'messages', chatId: chatId, data: out });
@@ -1176,6 +1394,40 @@ internal object StoreScript {
             }
           }
 
+          async function refreshMessageReactions(cols, chatId, messageId) {
+            try {
+              var msg = await findMessageAny(cols, chatId, messageId);
+              if (!msg) { return; }
+              var fetched = await fetchReactionsForIds([messageId]);
+              var override = '';
+              if (fetched.ok) {
+                override = hasOwnProp(fetched.map, messageId)
+                  ? fetched.map[messageId] : '';
+                if (!override) {
+                  var hasRx = false;
+                  try { hasRx = !!msg.hasReaction; } catch (e) {}
+                  if (hasRx) {
+                    await new Promise(function (resolve) {
+                      setTimeout(resolve, 200);
+                    });
+                    var retry = await fetchReactionsForIds([messageId]);
+                    if (retry.ok) {
+                      override = hasOwnProp(retry.map, messageId)
+                        ? retry.map[messageId] : '';
+                    }
+                  }
+                }
+              } else {
+                override = reactionsOf(msg);
+              }
+              reactionCache[messageId] = override;
+              var m = serializeMessage(msg, chatId, override);
+              if (m && m.id && m.chatId) {
+                post({ type: 'message', event: 'change', data: m });
+              }
+            } catch (e) {}
+          }
+
           async function reactMessage(chatId, messageId, reaction) {
             try {
               var cols = window.__WAVI_COLS__;
@@ -1188,6 +1440,7 @@ internal object StoreScript {
               }
               await mod.sendReactionToMsg(msg, String(reaction == null ? '' : reaction));
               postActionResult('react', chatId, messageId, true, '');
+              await refreshMessageReactions(cols, chatId, messageId);
               setTimeout(function () {
                 try {
                   if (messageSnapshotRequests[chatId] !== undefined) {
@@ -1337,8 +1590,12 @@ internal object StoreScript {
             post({ type: 'avatars', data: data });
           }
 
-          function queueAvatarUpdate(id, url) {
-            avatarBatch.push({ id: id, avatarUrl: url || '' });
+          function queueAvatarUpdate(id, url, fullUrl) {
+            avatarBatch.push({
+              id: id,
+              avatarUrl: url || '',
+              avatarFullUrl: fullUrl || url || ''
+            });
             if (!avatarFlushTimer) {
               avatarFlushTimer = setTimeout(flushAvatarUpdates, 1200);
             }
@@ -1374,6 +1631,7 @@ internal object StoreScript {
             avatarFetchActive++;
             (async function () {
               var url = '';
+              var fullUrl = '';
               try {
                 var bridge = window.require('WAWebContactProfilePicThumbBridge');
                 if (bridge && typeof bridge.requestProfilePicFromServer === 'function') {
@@ -1384,13 +1642,20 @@ internal object StoreScript {
                     })
                   ]);
                   if (result) {
-                    url = str(result.eurl) || str(result.previewEurl);
+                    fullUrl = str(result.eurl) || str(result.previewEurl);
+                    url = str(result.previewEurl) || str(result.eurl);
                   }
                 }
               } catch (e) {}
-              avatarAttempts[item.id] = { at: Date.now(), url: url };
+              avatarAttempts[item.id] = {
+                at: Date.now(),
+                url: url,
+                fullUrl: fullUrl
+              };
               saveAvatarAttempts();
-              if (url) { queueAvatarUpdate(item.id, url); }
+              if (url || fullUrl) {
+                queueAvatarUpdate(item.id, url || fullUrl, fullUrl || url);
+              }
               delete avatarFetchQueued[item.id];
               avatarFetchActive--;
               pumpAvatarQueue(cols);

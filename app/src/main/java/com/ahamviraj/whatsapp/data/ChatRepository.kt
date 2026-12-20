@@ -119,6 +119,7 @@ class ChatRepository(context: Context) {
         lastMessageFromMe = getInt(getColumnIndexOrThrow("lastMessageFromMe")) != 0,
         updatedAt = getLong(getColumnIndexOrThrow("updatedAt")),
         avatarUrl = getString(getColumnIndexOrThrow("avatarUrl")).orEmpty(),
+        avatarFullUrl = getString(getColumnIndexOrThrow("avatarFullUrl")).orEmpty(),
         phoneNumber = getString(getColumnIndexOrThrow("phoneNumber")).orEmpty(),
         about = getString(getColumnIndexOrThrow("about")).orEmpty()
     )
