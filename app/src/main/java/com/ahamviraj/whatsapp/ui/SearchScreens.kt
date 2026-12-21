@@ -432,7 +432,7 @@ private fun SearchResultCard(
         result.body.isNotBlank() -> searchSnippet(chatPreviewText(result.body), query)
         else -> typeLabel(result.type)
     }
-    val preview = if (result.fromMe) "You: $snippet" else snippet
+    val preview = chatPreviewWithSender(snippet, result.fromMe)
     Surface(
         onClick = onClick,
         modifier = modifier

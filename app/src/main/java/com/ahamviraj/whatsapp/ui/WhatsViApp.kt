@@ -761,8 +761,7 @@ internal fun ChatRowCard(
 ) {
     val previewBody = chatPreviewText(chat.lastMessageText)
     val preview = when {
-        previewBody.isNotBlank() && chat.lastMessageFromMe -> "You: $previewBody"
-        previewBody.isNotBlank() -> previewBody
+        previewBody.isNotBlank() -> chatPreviewWithSender(previewBody, chat.lastMessageFromMe)
         chat.unreadCount > 0 -> "New messages"
         else -> "No messages yet"
     }

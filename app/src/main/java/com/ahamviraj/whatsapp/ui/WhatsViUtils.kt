@@ -125,13 +125,21 @@ internal fun isDownloadableImage(type: String): Boolean = isImageMessage(type)
 internal fun isVideoLike(type: String): Boolean = type == "video" || type == "ptv" || type == "gif"
 
 internal fun messageBody(message: MessageEntity): String {
-    val body = message.body
-    if (body.isBlank()) return typeLabel(message.type)
-    if (isMediaMessage(message.type) && body.startsWith("/9j/")) {
-        return typeLabel(message.type)
+    if (message.type == "revoked") {
+        return if (message.fromMe) "You deleted this message" else "This message was deleted"
     }
-    return body
+    val body = message.body.trim()
+    if (body.isNotBlank() && !isBase64Payload(body)) return body
+    val caption = message.caption.trim()
+    if (caption.isNotBlank() && !isBase64Payload(caption)) return caption
+    if (message.type == "document" && message.fileName.isNotBlank()) return message.fileName
+    return typeLabel(message.type)
 }
+
+private fun isBase64Payload(value: String): Boolean =
+    value.startsWith("/9j/") ||
+        value.startsWith("iVBORw0KGgo") ||
+        value.startsWith("R0lGOD")
 
 internal fun mediaLabel(type: String): String = when (type) {
     "image" -> "Photo"
@@ -316,9 +324,28 @@ internal fun relativeTime(timestamp: Long): String {
     ).toString()
 }
 
+private val PLACEHOLDER_TYPES = setOf(
+    "chat", "text", "message", "image", "video", "ptt", "audio", "document",
+    "sticker", "gif", "ptv", "album", "location", "vcard", "call_log", "gp2",
+    "e2e_notification", "notification", "notification_template", "revoked",
+    "ciphertext", "interactive", "rich_response", "biz_content_placeholder",
+    "unknown", "message_history_notice", "pinned_message", "group-history",
+    "poll_creation", "event_creation", "sticker-pack", "protocol"
+)
+private val PLACEHOLDER_TOKEN = Regex("^[a-z0-9]+(?:_[a-z0-9]+)+$")
+
 internal fun chatPreviewText(raw: String): String {
     if (raw.length < 3 || !raw.startsWith("[") || !raw.endsWith("]")) return raw
-    return typeLabel(raw.substring(1, raw.length - 1))
+    val token = raw.substring(1, raw.length - 1)
+    if (token !in PLACEHOLDER_TYPES && !PLACEHOLDER_TOKEN.matches(token)) return raw
+    return typeLabel(token)
+}
+
+internal fun chatPreviewWithSender(preview: String, fromMe: Boolean): String = when {
+    preview.isBlank() || !fromMe -> preview
+    preview.startsWith("You ", ignoreCase = true) ||
+        preview.startsWith("Your ", ignoreCase = true) -> preview
+    else -> "You: $preview"
 }
 
 internal fun searchSnippet(body: String, query: String, maxLength: Int = 90): String {
@@ -360,23 +387,47 @@ internal fun highlightedText(text: String, query: String): AnnotatedString {
 }
 
 internal fun typeLabel(type: String): String = when (type) {
-    "chat" -> "[Message]"
-    "image" -> "[Photo]"
-    "video" -> "[Video]"
-    "ptt" -> "[Voice message]"
-    "audio" -> "[Audio]"
-    "document" -> "[Document]"
-    "sticker" -> "[Sticker]"
-    "gif" -> "[GIF]"
-    "ptv" -> "[Video message]"
-    "album" -> "[Album]"
-    "location" -> "[Location]"
-    "vcard" -> "[Contact]"
-    "call_log" -> "[Call]"
-    "gp2" -> "[Group update]"
-    "e2e_notification" -> "[Security notice]"
-    "notification" -> "[Notification]"
-    else -> "[$type]"
+    "chat", "text", "message" -> "Message"
+    "image" -> "Photo"
+    "video" -> "Video"
+    "ptt" -> "Voice message"
+    "audio" -> "Audio"
+    "document" -> "Document"
+    "sticker" -> "Sticker"
+    "gif" -> "GIF"
+    "ptv" -> "Video message"
+    "album" -> "Album"
+    "location" -> "Location"
+    "vcard" -> "Contact"
+    "call_log" -> "Call"
+    "gp2" -> "Group updated"
+    "e2e_notification" -> "Messages and calls are end-to-end encrypted"
+    "notification" -> "Notification"
+    "notification_template" -> "Chat update"
+    "revoked" -> "This message was deleted"
+    "ciphertext" -> "Waiting for this message..."
+    "interactive" -> "Interactive message"
+    "rich_response" -> "Message"
+    "biz_content_placeholder" -> "Business message"
+    "unknown" -> "Unsupported message"
+    "message_history_notice" -> "Chat history synced"
+    "pinned_message" -> "Pinned a message"
+    "group-history" -> "Group history"
+    "poll_creation" -> "Created a poll"
+    "event_creation" -> "Created an event"
+    "sticker-pack" -> "Sticker pack"
+    "protocol" -> "System message"
+    else -> type
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .trim()
+        .split(' ')
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
+        .replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+        }
+        .ifBlank { "Message" }
 }
 
 internal fun statusLabel(state: String, hasQr: Boolean, linked: Boolean): String = when {

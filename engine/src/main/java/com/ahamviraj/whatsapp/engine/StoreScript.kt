@@ -70,6 +70,323 @@ internal object StoreScript {
             return '';
           }
 
+          function parseJsonValue(value) {
+            if (value === null || value === undefined) { return null; }
+            if (typeof value === 'string') {
+              try { return JSON.parse(value); } catch (e) { return null; }
+            }
+            return value;
+          }
+
+          function parseArray(value) {
+            var parsed = parseJsonValue(value);
+            if (!parsed) { return []; }
+            if (Object.prototype.toString.call(parsed) === '[object Array]') {
+              return parsed;
+            }
+            if (typeof parsed.length === 'number') {
+              var out = [];
+              for (var i = 0; i < parsed.length; i++) { out.push(parsed[i]); }
+              return out;
+            }
+            return [];
+          }
+
+          function humanizeToken(value) {
+            var text = str(value).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!text) { return ''; }
+            return text.charAt(0).toUpperCase() + text.slice(1);
+          }
+
+          function formatDurationWords(seconds) {
+            var total = Math.max(0, Math.round(Number(seconds) || 0));
+            if (total <= 0) { return ''; }
+            if (total < 60) {
+              return total + (total === 1 ? ' second' : ' seconds');
+            }
+            var minutes = Math.floor(total / 60);
+            if (minutes < 60) {
+              var rem = total % 60;
+              return minutes + ' min' + (rem ? ' ' + rem + ' sec' : '');
+            }
+            var hours = Math.floor(minutes / 60);
+            var mins = minutes % 60;
+            if (hours === 24 && mins === 0) { return '24 hours'; }
+            if (hours % 24 === 0 && mins === 0) {
+              var days = hours / 24;
+              return days + (days === 1 ? ' day' : ' days');
+            }
+            return hours + ' hour' + (hours === 1 ? '' : 's') +
+              (mins ? ' ' + mins + ' min' : '');
+          }
+
+          function formatCallDuration(seconds) {
+            var safe = Math.max(0, Math.round(Number(seconds) || 0));
+            var hours = Math.floor(safe / 3600);
+            var mins = Math.floor((safe % 3600) / 60);
+            var secs = safe % 60;
+            function pad(v) { return v < 10 ? '0' + v : String(v); }
+            if (hours > 0) {
+              return hours + ':' + pad(mins) + ':' + pad(secs);
+            }
+            return mins + ':' + pad(secs);
+          }
+
+          function phoneFromJid(jid) {
+            var user = str(jid).split('@')[0].split(':')[0];
+            var digits = user.replace(/\D/g, '');
+            return digits ? ('+' + digits) : '';
+          }
+
+          function contactNameFromJid(cols, jid) {
+            var value = str(jid);
+            if (!value) { return ''; }
+            try {
+              if (cols && cols.Contact && typeof cols.Contact.get === 'function') {
+                var contact = cols.Contact.get(value);
+                var name = contactNameOf(contact);
+                if (name) { return name; }
+              }
+            } catch (e) {}
+            return phoneFromJid(value);
+          }
+
+          function senderNameOf(msg, cols) {
+            try {
+              if (msg && msg.id && msg.id.fromMe) { return 'You'; }
+              var sender = parseJsonValue(msg && (msg.senderObj || msg.__x_senderObj));
+              if (sender) {
+                var direct = str(sender.name) || str(sender.shortName) ||
+                  str(sender.pushname) || str(sender.verifiedName);
+                if (direct) { return direct; }
+              }
+              var jid = str(msg && (msg.author || msg.from));
+              var resolved = contactNameFromJid(cols, jid);
+              if (resolved) { return resolved; }
+            } catch (e) {}
+            return '';
+          }
+
+          function callLogText(msg) {
+            var fromMe = !!(msg && msg.id && msg.id.fromMe);
+            var video = !!(msg && (msg.isVideoCall || msg.__x_isVideoCall));
+            var outcome = str(msg && (msg.callOutcome || msg.__x_callOutcome));
+            var duration = Number(msg && (msg.callDuration || msg.__x_callDuration)) || 0;
+            var kind = video ? 'video call' : 'voice call';
+            if (outcome === 'Missed') {
+              return (fromMe ? 'Unanswered ' : 'Missed ') + kind;
+            }
+            if (outcome === 'Rejected' || outcome === 'Declined') {
+              return 'Declined ' + kind;
+            }
+            if (outcome === 'AcceptedElsewhere') {
+              return 'Answered on another device';
+            }
+            var text = (fromMe ? 'Outgoing ' : 'Incoming ') + kind;
+            if ((outcome === 'Completed' || duration > 0) && duration > 0) {
+              text += ' \u00b7 ' + formatCallDuration(duration);
+            }
+            return text;
+          }
+
+          function groupUpdateText(msg, subtype, params, cols) {
+            var actor = senderNameOf(msg, cols) || 'Someone';
+            var first = str(params[0]);
+            var second = str(params[1]);
+            switch (subtype) {
+              case 'add':
+                return actor === 'You'
+                  ? 'You added members to the group'
+                  : actor + ' added members to the group';
+              case 'remove':
+                return actor === 'You'
+                  ? 'You removed a member from the group'
+                  : actor + ' removed a member from the group';
+              case 'leave':
+                return actor === 'You' ? 'You left the group' : actor + ' left the group';
+              case 'invite':
+                return actor === 'You'
+                  ? 'You joined using the invite link'
+                  : actor + ' joined using the invite link';
+              case 'linked_group_join':
+                return 'Joined the group via a community link';
+              case 'community_invite_rich':
+                return second ? 'Community invite: ' + second : 'Community invite';
+              case 'sub_group_link':
+                return second ? 'Group linked to ' + second : 'Group linked to a community';
+              case 'modify':
+                return actor === 'You'
+                  ? 'You changed group settings'
+                  : actor + ' changed group settings';
+              case 'ephemeral': {
+                var seconds = Number(first) || 0;
+                if (seconds > 0) {
+                  return actor + ' turned on disappearing messages for ' +
+                    formatDurationWords(seconds);
+                }
+                return actor + ' turned off disappearing messages';
+              }
+              case 'subject':
+                return first ? 'Group name changed to ' + first : 'Group name changed';
+              case 'description':
+              case 'desc':
+                return 'Group description changed';
+              case 'icon':
+                return 'Group photo changed';
+              case 'announce':
+                return 'Only admins can send messages';
+              case 'restrict':
+                return 'Group settings changed';
+              case 'promote':
+                return 'A member was promoted to admin';
+              case 'demote':
+                return 'A member is no longer an admin';
+              default:
+                return 'Group updated' +
+                  (subtype ? ': ' + humanizeToken(subtype).toLowerCase() : '');
+            }
+          }
+
+          function notificationTemplateText(msg, cols) {
+            var subtype = str(msg && (msg.subtype || msg.__x_subtype));
+            var params = parseArray(msg && (msg.templateParams || msg.__x_templateParams));
+            function p(index) { return str(params[index]); }
+            switch (subtype) {
+              case 'disappearing_mode': {
+                var seconds = Number(p(0)) || 0;
+                if (seconds > 0) {
+                  return 'Disappearing messages turned on for ' + formatDurationWords(seconds);
+                }
+                return 'Disappearing messages turned off';
+              }
+              case 'change_username': {
+                var username = p(1);
+                var display = p(3) || p(1) || contactNameFromJid(cols, p(2));
+                if (display && username && display !== username) {
+                  return display + ' changed their username to ' + username;
+                }
+                if (username) { return 'Username changed to ' + username; }
+                return 'Username changed';
+              }
+              case 'contact_info_card':
+                return 'Contact card shared';
+              case 'biz_account_type_changed_to_hosted':
+                return 'This business account is now hosted by Meta';
+              case 'biz_privacy_mode_to_fb': {
+                var biz = p(0);
+                return (biz ? biz + ' now uses' : 'This business now uses') +
+                  ' privacy settings from Facebook';
+              }
+              case 'block_contact': {
+                var blocked = p(0) !== 'false' && p(0) !== '0';
+                if (msg && msg.id && msg.id.fromMe) {
+                  return blocked ? 'You blocked this contact' : 'You unblocked this contact';
+                }
+                return blocked ? 'Contact blocked' : 'Contact unblocked';
+              }
+              case 'change_number': {
+                var newPhone = phoneFromJid(p(1));
+                return newPhone
+                  ? 'Phone number changed to ' + newPhone
+                  : 'Phone number changed';
+              }
+              default:
+                return humanizeToken(subtype) || 'Chat update';
+            }
+          }
+
+          function richResponseText(msg) {
+            var rich = parseJsonValue(msg && (msg.richResponse || msg.__x_richResponse));
+            if (rich && rich.fragments) {
+              var fragments = rich.fragments;
+              if (typeof fragments.length === 'number') {
+                var out = '';
+                for (var i = 0; i < fragments.length; i++) {
+                  var frag = fragments[i];
+                  if (!frag) { continue; }
+                  if (typeof frag.text === 'string') { out += frag.text; }
+                  else if (frag.text && typeof frag.text.text === 'string') {
+                    out += frag.text.text;
+                  }
+                }
+                if (out.trim()) { return out.trim(); }
+              }
+            }
+            return '';
+          }
+
+          function messageDisplayBody(msg, type, cols) {
+            cols = cols || window.__WAVI_COLS__;
+            try {
+              if (type === 'interactive') {
+                var caption = str(msg && msg.caption);
+                if (caption) { return caption; }
+                var body = str(msg && msg.body);
+                if (body && body.charAt(0) !== '/' && body.indexOf('BEGIN:') !== 0) {
+                  return body;
+                }
+                var header = parseJsonValue(
+                  msg && (msg.interactiveHeader || msg.__x_interactiveHeader)
+                );
+                var title = header && (str(header.title) || str(header.subtitle));
+                if (title) { return title; }
+                return 'Interactive message';
+              }
+              if (type === 'rich_response') {
+                var rich = richResponseText(msg);
+                if (rich) { return rich; }
+                var richBody = str(msg && msg.body);
+                if (richBody && richBody.charAt(0) !== '/') { return richBody; }
+                return 'Message';
+              }
+              if (type === 'call_log') { return callLogText(msg); }
+              if (type === 'gp2') {
+                var gpSubtype = str(msg && (msg.subtype || msg.__x_subtype));
+                var gpParams = parseArray(msg && (msg.templateParams || msg.__x_templateParams));
+                return groupUpdateText(msg, gpSubtype, gpParams, cols);
+              }
+              if (type === 'e2e_notification') {
+                return 'Messages and calls are end-to-end encrypted. Tap to learn more.';
+              }
+              if (type === 'notification_template') {
+                return notificationTemplateText(msg, cols);
+              }
+              if (type === 'revoked') {
+                return msg && msg.id && msg.id.fromMe
+                  ? 'You deleted this message' : 'This message was deleted';
+              }
+              if (type === 'ciphertext') { return 'Waiting for this message...'; }
+              if (type === 'biz_content_placeholder') { return 'Business message'; }
+              if (type === 'unknown') {
+                var unknownSubtype = str(msg && (msg.subtype || msg.__x_subtype));
+                if (unknownSubtype === 'phone_only_feature') {
+                  return 'Open WhatsApp on your phone to view this message';
+                }
+                return 'Unsupported message';
+              }
+              if (type === 'notification') {
+                var notice = str(msg && msg.body);
+                return notice || 'Notification';
+              }
+              if (type === 'message_history_notice') { return 'Chat history synced'; }
+              if (type === 'pinned_message') { return 'Pinned a message'; }
+              if (type === 'group-history') { return 'Group history'; }
+              if (type === 'poll_creation') { return 'Created a poll'; }
+              if (type === 'event_creation') { return 'Created an event'; }
+              if (type === 'sticker-pack') { return 'Sticker pack'; }
+              if (type === 'protocol') { return 'System message'; }
+              if (type === 'vcard') {
+                var vcard = str(msg && msg.body);
+                var match = vcard.match(/FN[^:]*:([^\r\n]+)/);
+                if (match && match[1]) { return 'Contact: ' + match[1].trim(); }
+                return 'Contact';
+              }
+              if (isMediaType(type)) { return mediaCaption(msg, type); }
+              return str(msg && msg.body);
+            } catch (e) {}
+            return '';
+          }
+
           function lastMessageOf(chat) {
             try {
               if (chat.lastMessage) { return chat.lastMessage; }
@@ -211,9 +528,7 @@ internal object StoreScript {
             try {
               var last = lastMessageOf(chat);
               var lastType = last ? (str(last.type) || 'message') : '';
-              var lastBody = last
-                ? (isMediaType(lastType) ? mediaCaption(last, lastType) : str(last.body))
-                : '';
+              var lastBody = last ? messageDisplayBody(last, lastType, cols) : '';
               var id = str(chat.id);
               var isChannel = id.slice(-11) === '@newsletter';
               var isCommunity = false;
@@ -540,7 +855,7 @@ internal object StoreScript {
                 fromMe: !!id.fromMe,
                 timestamp: msg.t || 0,
                 type: type,
-                body: isMediaType(type) ? caption : str(msg.body),
+                body: messageDisplayBody(msg, type, null),
                 senderId: str(msg.author) || str(msg.from),
                 isForwarded: !!msg.isForwarded,
                 ack: msg.ack || 0,
