@@ -215,9 +215,29 @@ internal object StoreScript {
                 ? (isMediaType(lastType) ? mediaCaption(last, lastType) : str(last.body))
                 : '';
               var id = str(chat.id);
+              var isChannel = id.slice(-11) === '@newsletter';
+              var isCommunity = false;
+              if (!isChannel) {
+                try {
+                  isCommunity = !!(chat.groupMetadata && chat.groupMetadata.__x_isParentGroup);
+                } catch (e) {}
+              }
+              var meta = null;
+              if (isChannel) {
+                try {
+                  meta = chat.__x_newsletterMetadata || chat.newsletterMetadata || null;
+                } catch (e) {}
+              }
               var contact = contactOf(cols, chat);
-              var isGroup = id.slice(-5) === '@g.us' || !!chat.groupMetadata;
-              var chatName = str(chat.name) || str(chat.formattedTitle);
+              var isGroup = !isChannel && (id.slice(-5) === '@g.us' || !!chat.groupMetadata);
+              var chatName = str(chat.name) || str(chat.formattedTitle) ||
+                str(chat.__x_formattedTitle);
+              if (!chatName && isCommunity) {
+                try { chatName = str(chat.groupMetadata.__x_subject); } catch (e) {}
+              }
+              if (!chatName && meta) {
+                try { chatName = str(meta.__x_name) || str(meta.name); } catch (e) {}
+              }
               var contactName = contactNameOf(contact);
               var name = chatName;
               if (contactName && (!name || /^[+\d\s()-]+$/.test(name))) {
@@ -226,11 +246,15 @@ internal object StoreScript {
               if (!name) { name = contactName || str(chat.id && chat.id.user); }
               var phoneNumber = '';
               try { phoneNumber = str(contact && contact.phoneNumber); } catch (e) {}
-              if (!phoneNumber && !isGroup && id.slice(-5) === '@c.us') {
+              if (!phoneNumber && !isGroup && !isChannel && id.slice(-5) === '@c.us') {
                 phoneNumber = id;
               }
               var about = '';
-              if (isGroup) {
+              if (isChannel) {
+                try {
+                  about = str(meta && (meta.__x_description || meta.description));
+                } catch (e) {}
+              } else if (isGroup) {
                 try {
                   about = str(chat.groupMetadata && (
                     chat.groupMetadata.desc || chat.groupMetadata.__x_desc
@@ -246,6 +270,8 @@ internal object StoreScript {
                 id: id,
                 name: name,
                 isGroup: isGroup,
+                isChannel: isChannel,
+                isCommunity: isCommunity,
                 unreadCount: chat.unreadCount || 0,
                 timestamp: chat.t || 0,
                 archived: !!chat.archive,
@@ -589,10 +615,26 @@ internal object StoreScript {
             try {
               var arr = cols.Chat.getModelsArray() || [];
               var out = [];
+              var seen = {};
               for (var i = 0; i < arr.length; i++) {
                 var c = serializeChat(arr[i], cols);
-                if (c && c.id) { out.push(c); }
+                if (c && c.id && !seen[c.id]) {
+                  seen[c.id] = true;
+                  out.push(c);
+                }
               }
+              try {
+                var nls = cols.WAWebNewsletterCollection &&
+                  typeof cols.WAWebNewsletterCollection.getModelsArray === 'function'
+                  ? (cols.WAWebNewsletterCollection.getModelsArray() || []) : [];
+                for (var k = 0; k < nls.length; k++) {
+                  var nc = serializeChat(nls[k], cols);
+                  if (nc && nc.id && !seen[nc.id]) {
+                    seen[nc.id] = true;
+                    out.push(nc);
+                  }
+                }
+              } catch (e) {}
               var json = JSON.stringify(out);
               if (json !== lastChatsJson) {
                 lastChatsJson = json;
@@ -610,11 +652,7 @@ internal object StoreScript {
               messageSnapshotRequests[chatId] = limit || 50;
               var seq = (messageSnapshotSeq[chatId] || 0) + 1;
               messageSnapshotSeq[chatId] = seq;
-              var arr = cols.Chat.getModelsArray() || [];
-              var chat = null;
-              for (var i = 0; i < arr.length; i++) {
-                if (str(arr[i].id) === chatId) { chat = arr[i]; break; }
-              }
+              var chat = findChat(cols, chatId);
               if (!chat) { return; }
               var msgs = chat.msgs;
               var list = msgs && msgs.getModelsArray ? msgs.getModelsArray() : [];
@@ -660,6 +698,16 @@ internal object StoreScript {
               var arr = cols.Chat.getModelsArray() || [];
               for (var i = 0; i < arr.length; i++) {
                 if (str(arr[i].id) === chatId) { return arr[i]; }
+              }
+            } catch (e) {}
+            try {
+              if (chatId && chatId.slice(-11) === '@newsletter' &&
+                  cols.WAWebNewsletterCollection &&
+                  typeof cols.WAWebNewsletterCollection.getModelsArray === 'function') {
+                var nls = cols.WAWebNewsletterCollection.getModelsArray() || [];
+                for (var j = 0; j < nls.length; j++) {
+                  if (str(nls[j].id) === chatId) { return nls[j]; }
+                }
               }
             } catch (e) {}
             return null;
@@ -1894,6 +1942,27 @@ internal object StoreScript {
             try { cols.Chat.on('change', scheduleChats); } catch (e) {}
             try { cols.Chat.on('add', scheduleChats); } catch (e) {}
             try { cols.Chat.on('remove', scheduleChats); } catch (e) {}
+            var newsletterBound = false;
+            function bindNewsletters() {
+              if (newsletterBound) { return true; }
+              try {
+                if (!cols.WAWebNewsletterCollection ||
+                    !cols.WAWebNewsletterCollection.on) { return false; }
+                newsletterBound = true;
+                cols.WAWebNewsletterCollection.on('change', scheduleChats);
+                cols.WAWebNewsletterCollection.on('add', scheduleChats);
+                cols.WAWebNewsletterCollection.on('remove', scheduleChats);
+                setTimeout(function () {
+                  try { chatsSnapshot(cols); } catch (e) {}
+                }, 500);
+                return true;
+              } catch (e) { return false; }
+            }
+            if (!bindNewsletters()) {
+              var newsletterTimer = setInterval(function () {
+                if (bindNewsletters()) { clearInterval(newsletterTimer); }
+              }, 1200);
+            }
             try {
               if (cols.ProfilePicThumb && cols.ProfilePicThumb.on) {
                 cols.ProfilePicThumb.on('change', scheduleChats);

@@ -121,7 +121,9 @@ class ChatRepository(context: Context) {
         avatarUrl = getString(getColumnIndexOrThrow("avatarUrl")).orEmpty(),
         avatarFullUrl = getString(getColumnIndexOrThrow("avatarFullUrl")).orEmpty(),
         phoneNumber = getString(getColumnIndexOrThrow("phoneNumber")).orEmpty(),
-        about = getString(getColumnIndexOrThrow("about")).orEmpty()
+        about = getString(getColumnIndexOrThrow("about")).orEmpty(),
+        isChannel = getInt(getColumnIndexOrThrow("isChannel")) != 0,
+        isCommunity = getInt(getColumnIndexOrThrow("isCommunity")) != 0
     )
 
     private fun Cursor.toStatus(): StatusEntity = StatusEntity(

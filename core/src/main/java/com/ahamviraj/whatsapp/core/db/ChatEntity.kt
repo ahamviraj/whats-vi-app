@@ -20,5 +20,7 @@ data class ChatEntity(
     @ColumnInfo(defaultValue = "''") val avatarUrl: String = "",
     @ColumnInfo(defaultValue = "''") val avatarFullUrl: String = "",
     @ColumnInfo(defaultValue = "''") val phoneNumber: String = "",
-    @ColumnInfo(defaultValue = "''") val about: String = ""
+    @ColumnInfo(defaultValue = "''") val about: String = "",
+    @ColumnInfo(defaultValue = "0") val isChannel: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val isCommunity: Boolean = false
 )

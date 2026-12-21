@@ -269,6 +269,29 @@ class WaviDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration6To7AddsChannelAndCommunityFlagsDefaultingToFalse() {
+        val dbName = createLegacyDatabase(version = 3) { db ->
+            insertV3Chat(db, id = "chat-6-7", name = "Heidi", avatarUrl = "preview.png")
+        }
+
+        val helper = openLegacySupportDatabase(dbName, version = 6)
+        try {
+            val db = helper.writableDatabase
+            WaviDatabase.MIGRATION_6_7.migrate(db)
+
+            db.query(
+                "SELECT isChannel, isCommunity FROM chats WHERE id = 'chat-6-7'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+                assertEquals(0, cursor.getInt(1))
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
     private fun sampleStatus(id: String): StatusEntity = StatusEntity(
         id = id,
         name = "Status $id",
@@ -287,7 +310,7 @@ class WaviDatabaseMigrationTest {
             WaviDatabase::class.java,
             dbName
         )
-            .addMigrations(*WaviDatabase.MIGRATIONS_1_6)
+            .addMigrations(*WaviDatabase.MIGRATIONS_1_7)
             .allowMainThreadQueries()
             .build()
         openDatabases += database

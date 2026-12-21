@@ -64,6 +64,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -518,13 +519,21 @@ internal fun ConversationScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Lock,
+                        imageVector = if (chat.isChannel) {
+                            Icons.Rounded.Campaign
+                        } else {
+                            Icons.Rounded.Lock
+                        },
                         contentDescription = null,
                         tint = Green.copy(alpha = 0.65f),
                         modifier = Modifier.size(10.dp)
                     )
                     Text(
-                        text = if (chat.isGroup) "Group · synced cache" else "End-to-end encrypted",
+                        text = when {
+                            chat.isChannel -> "Channel · synced cache"
+                            chat.isGroup -> "Group · synced cache"
+                            else -> "End-to-end encrypted"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                         maxLines = 1,
@@ -532,7 +541,7 @@ internal fun ConversationScreen(
                     )
                 }
             }
-            if (!chat.isGroup) {
+            if (!chat.isGroup && !chat.isChannel) {
                 IconTile(
                     imageVector = Icons.Rounded.Call,
                     contentDescription = "Voice call",
@@ -764,6 +773,34 @@ internal fun ConversationScreen(
                 )
             }
         }
+        if (chat.isChannel) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Card,
+                border = BorderStroke(1.dp, Line)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Campaign,
+                        contentDescription = null,
+                        tint = Green,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "Channel updates are read-only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted
+                    )
+                }
+            }
+        } else {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -960,6 +997,7 @@ internal fun ConversationScreen(
                     }
                 }
             }
+        }
         }
         sendError?.let { error ->
             Text(

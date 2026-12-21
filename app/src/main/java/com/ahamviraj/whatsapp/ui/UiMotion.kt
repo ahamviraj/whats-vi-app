@@ -214,6 +214,74 @@ fun Modifier.swipeToReply(
 }
 
 // ---------------------------------------------------------------------------
+// Horizontal tab swipe (left/right)
+// ---------------------------------------------------------------------------
+
+/**
+ * Swipe left to advance to the next tab and right to return to the previous one.
+ * Engages only after the horizontal touch slop, so vertical list scrolling stays
+ * intact; horizontally scrollable children (chips, status rows) keep priority.
+ */
+@Composable
+fun Modifier.tabSwipe(
+    enabled: Boolean = true,
+    threshold: Dp = 56.dp,
+    onSwipeLeft: () -> Unit,
+    onSwipeRight: () -> Unit
+): Modifier {
+    val thresholdPx = with(LocalDensity.current) { threshold.toPx() }
+    val haptics = rememberMotionHaptics()
+    val currentOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
+    val currentOnSwipeRight by rememberUpdatedState(onSwipeRight)
+    val scope = rememberCoroutineScope()
+    val state = remember { Animatable(0f) }
+    val maxPx = thresholdPx * 1.3f
+    return this
+        .graphicsLayer { translationX = state.value }
+        .pointerInput(enabled, thresholdPx) {
+            if (!enabled) return@pointerInput
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    scope.launch { state.stop() }
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    scope.launch {
+                        state.snapTo((state.value + dragAmount * 0.55f).coerceIn(-maxPx, maxPx))
+                    }
+                },
+                onDragEnd = {
+                    val total = state.value
+                    when {
+                        total <= -thresholdPx -> {
+                            haptics.tick()
+                            currentOnSwipeLeft()
+                        }
+                        total >= thresholdPx -> {
+                            haptics.tick()
+                            currentOnSwipeRight()
+                        }
+                    }
+                    scope.launch {
+                        state.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 480f)
+                        )
+                    }
+                },
+                onDragCancel = {
+                    scope.launch {
+                        state.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.76f, stiffness = 480f)
+                        )
+                    }
+                }
+            )
+        }
+}
+
+// ---------------------------------------------------------------------------
 // Swipe-down-to-dismiss (vertical, downwards)
 // ---------------------------------------------------------------------------
 

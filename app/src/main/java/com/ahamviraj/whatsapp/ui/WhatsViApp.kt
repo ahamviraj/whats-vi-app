@@ -26,14 +26,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,7 +55,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,7 +70,6 @@ import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
-import com.ahamviraj.whatsapp.ui.theme.Amber
 import com.ahamviraj.whatsapp.ui.theme.Card
 import com.ahamviraj.whatsapp.ui.theme.Coral
 import com.ahamviraj.whatsapp.ui.theme.Green
@@ -80,7 +79,6 @@ import com.ahamviraj.whatsapp.ui.theme.Mint
 import com.ahamviraj.whatsapp.ui.theme.Muted
 import com.ahamviraj.whatsapp.ui.theme.Night
 import com.ahamviraj.whatsapp.ui.theme.Paper
-import com.ahamviraj.whatsapp.ui.theme.Sky
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -125,11 +123,26 @@ fun WhatsViApp(
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var statusTabOpen by rememberSaveable { mutableStateOf(false) }
+    var tabName by rememberSaveable { mutableStateOf(MainTab.CHATS.name) }
+    val mainTab = MainTab.entries.firstOrNull { it.name == tabName } ?: MainTab.CHATS
+    val selectTab: (MainTab) -> Unit = { tab ->
+        searchQuery = ""
+        searchOpen = false
+        tabName = tab.name
+    }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
     val statuses by chatRepository.observeStatuses().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
     val profileChat = chats.firstOrNull { it.id == profileChatId }
+    val unreadTotal = remember(chats) {
+        chats.sumOf { if (it.isChannel || it.isCommunity) 0 else it.unreadCount }
+    }
+    val communityUnread = remember(chats) {
+        chats.sumOf { if (it.isCommunity) it.unreadCount else 0 }
+    }
+    val channelUnread = remember(chats) {
+        chats.sumOf { if (it.isChannel) it.unreadCount else 0 }
+    }
     val qrText = engineState.qr
     val qrBitmap by produceState<ImageBitmap?>(initialValue = null, qrText) {
         value = if (qrText.isNullOrBlank()) {
@@ -138,7 +151,6 @@ fun WhatsViApp(
             withContext(Dispatchers.Default) { QrCode.generate(qrText, QR_SIZE_PX) }
         }
     }
-    val unreadTotal = remember(chats) { chats.sumOf { it.unreadCount } }
     var startupVisible by rememberSaveable { mutableStateOf(true) }
     var startupElapsedMs by remember { mutableStateOf(0L) }
 
@@ -180,7 +192,7 @@ fun WhatsViApp(
             showDiagnostics ||
             selectedChatId != null ||
             searchOpen ||
-            statusTabOpen
+            mainTab != MainTab.CHATS
     ) {
         when {
             profileChatId != null -> profileChatId = null
@@ -190,7 +202,7 @@ fun WhatsViApp(
                 searchOpen = false
                 searchQuery = ""
             }
-            statusTabOpen -> statusTabOpen = false
+            else -> selectTab(MainTab.CHATS)
         }
     }
     BackHandler(enabled = startupVisible) {
@@ -201,8 +213,7 @@ fun WhatsViApp(
         val id = openChatId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         selectedChatId = id
         showDiagnostics = false
-        searchOpen = false
-        statusTabOpen = false
+        selectTab(MainTab.CHATS)
         onOpenChatConsumed()
     }
     LaunchedEffect(selectedChatId) {
@@ -215,6 +226,20 @@ fun WhatsViApp(
         selectedChatId == null &&
         !searchOpen &&
         (chats.isNotEmpty() || statuses.isNotEmpty())
+    val tabSwipeModifier = if (showBottomBar) {
+        Modifier.tabSwipe(
+            onSwipeLeft = {
+                val index = MainTab.entries.indexOf(mainTab)
+                MainTab.entries.getOrNull(index + 1)?.let(selectTab)
+            },
+            onSwipeRight = {
+                val index = MainTab.entries.indexOf(mainTab)
+                MainTab.entries.getOrNull(index - 1)?.let(selectTab)
+            }
+        )
+    } else {
+        Modifier
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -222,21 +247,12 @@ fun WhatsViApp(
             bottomBar = {
                 if (showBottomBar) {
                     AppBottomBar(
+                        activeTab = mainTab,
                         unreadCount = unreadTotal,
-                        chatsActive = !statusTabOpen,
-                        statusActive = statusTabOpen,
-                        onChats = {
-                            searchQuery = ""
-                            searchOpen = false
-                            statusTabOpen = false
-                        },
-                        onStatus = {
-                            searchQuery = ""
-                            searchOpen = false
-                            statusTabOpen = true
-                        },
-                        onEngine = { showDiagnostics = true },
-                        onSync = onSyncNow
+                        communityUnread = communityUnread,
+                        channelUnread = channelUnread,
+                        onSelectTab = selectTab,
+                        onEngine = { showDiagnostics = true }
                     )
                 }
             }
@@ -245,6 +261,7 @@ fun WhatsViApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .then(tabSwipeModifier)
             ) {
             when {
                 showDiagnostics -> DiagnosticsScreen(
@@ -284,54 +301,71 @@ fun WhatsViApp(
                     chatId = selectedChatId.orEmpty(),
                     onSyncChat = onSyncChat
                 )
-                statusTabOpen -> StatusTabScreen(
-                    statuses = statuses,
-                    mediaResults = mediaResults,
-                    sendResults = sendResults,
-                    messageActionResults = messageActionResults,
-                    onDownloadMedia = onDownloadMedia,
-                    onSendText = onSendText,
-                    onReactMessage = onReactMessage
-                )
-                searchOpen -> SearchScreen(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    chats = chats,
-                    repository = chatRepository,
-                    onBack = {
-                        searchOpen = false
-                        searchQuery = ""
-                    },
-                    onOpenChat = { id ->
-                        selectedChatId = id
-                        searchOpen = false
-                        searchQuery = ""
+                else -> when (mainTab) {
+                    MainTab.STATUS -> StatusTabScreen(
+                        statuses = statuses,
+                        mediaResults = mediaResults,
+                        sendResults = sendResults,
+                        messageActionResults = messageActionResults,
+                        onDownloadMedia = onDownloadMedia,
+                        onSendText = onSendText,
+                        onReactMessage = onReactMessage
+                    )
+                    MainTab.COMMUNITY -> CommunityTabScreen(
+                        communities = chats.filter { it.isCommunity },
+                        onOpenChat = { selectedChatId = it }
+                    )
+                    MainTab.CHANNELS -> ChannelsTabScreen(
+                        channels = chats.filter { it.isChannel },
+                        onOpenChat = { selectedChatId = it }
+                    )
+                    MainTab.CHATS -> {
+                        if (searchOpen) {
+                            SearchScreen(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                chats = chats,
+                                repository = chatRepository,
+                                onBack = {
+                                    searchOpen = false
+                                    searchQuery = ""
+                                },
+                                onOpenChat = { id ->
+                                    selectedChatId = id
+                                    searchOpen = false
+                                    searchQuery = ""
+                                }
+                            )
+                        } else if (chats.any { !it.isChannel && !it.isCommunity }) {
+                            ChatListScreen(
+                                chats = chats.filter { !it.isChannel && !it.isCommunity },
+                                statuses = statuses,
+                                engineState = engineState,
+                                mediaResults = mediaResults,
+                                sendResults = sendResults,
+                                messageActionResults = messageActionResults,
+                                notificationsAllowed = notificationsAllowed,
+                                onOpenNotificationSettings = onOpenNotificationSettings,
+                                onOpenSearch = { searchOpen = true },
+                                onOpenChat = { selectedChatId = it },
+                                onOpenProfile = { profileChatId = it.id },
+                                onOpenDiagnostics = { showDiagnostics = true },
+                                onDownloadMedia = onDownloadMedia,
+                                onSendText = onSendText,
+                                onReactMessage = onReactMessage
+                            )
+                        } else if (engineState.storeReady) {
+                            LinkedEmptyScreen(engineState)
+                        } else {
+                            WelcomeScreen(
+                                engineState = engineState,
+                                onStartEngine = onStartEngine,
+                                onStopEngine = onStopEngine,
+                                onSyncNow = onSyncNow
+                            )
+                        }
                     }
-                )
-                chats.isNotEmpty() -> ChatListScreen(
-                    chats = chats,
-                    statuses = statuses,
-                    engineState = engineState,
-                    mediaResults = mediaResults,
-                    sendResults = sendResults,
-                    messageActionResults = messageActionResults,
-                    notificationsAllowed = notificationsAllowed,
-                    onOpenNotificationSettings = onOpenNotificationSettings,
-                    onOpenSearch = { searchOpen = true },
-                    onOpenChat = { selectedChatId = it },
-                    onOpenProfile = { profileChatId = it.id },
-                    onOpenDiagnostics = { showDiagnostics = true },
-                    onDownloadMedia = onDownloadMedia,
-                    onSendText = onSendText,
-                    onReactMessage = onReactMessage
-                )
-                engineState.storeReady -> LinkedEmptyScreen(engineState)
-                else -> WelcomeScreen(
-                    engineState = engineState,
-                    onStartEngine = onStartEngine,
-                    onStopEngine = onStopEngine,
-                    onSyncNow = onSyncNow
-                )
+                }
             }
             }
         }
@@ -360,13 +394,12 @@ fun WhatsViApp(
 
 @Composable
 private fun AppBottomBar(
+    activeTab: MainTab,
     unreadCount: Int,
-    chatsActive: Boolean,
-    statusActive: Boolean,
-    onChats: () -> Unit,
-    onStatus: () -> Unit,
-    onEngine: () -> Unit,
-    onSync: () -> Unit
+    communityUnread: Int,
+    channelUnread: Int,
+    onSelectTab: (MainTab) -> Unit,
+    onEngine: () -> Unit
 ) {
     Surface(
         color = Paper.copy(alpha = 0.97f),
@@ -377,22 +410,38 @@ private fun AppBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomBarItem(
                     icon = Icons.Rounded.ChatBubble,
                     label = "Chats",
-                    active = chatsActive,
+                    active = activeTab == MainTab.CHATS,
                     badge = unreadCount,
-                    onClick = onChats,
+                    onClick = { onSelectTab(MainTab.CHATS) },
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
                     icon = Icons.Rounded.RadioButtonUnchecked,
                     label = "Status",
-                    active = statusActive,
-                    onClick = onStatus,
+                    active = activeTab == MainTab.STATUS,
+                    onClick = { onSelectTab(MainTab.STATUS) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomBarItem(
+                    icon = Icons.Rounded.Groups,
+                    label = "Community",
+                    active = activeTab == MainTab.COMMUNITY,
+                    badge = communityUnread,
+                    onClick = { onSelectTab(MainTab.COMMUNITY) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomBarItem(
+                    icon = Icons.Rounded.Campaign,
+                    label = "Channels",
+                    active = activeTab == MainTab.CHANNELS,
+                    badge = channelUnread,
+                    onClick = { onSelectTab(MainTab.CHANNELS) },
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
@@ -402,16 +451,16 @@ private fun AppBottomBar(
                     onClick = onEngine,
                     modifier = Modifier.weight(1f)
                 )
-                BottomBarItem(
-                    icon = Icons.Rounded.Sync,
-                    label = "Sync",
-                    active = false,
-                    onClick = onSync,
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }
+}
+
+private enum class MainTab {
+    CHATS,
+    STATUS,
+    COMMUNITY,
+    CHANNELS
 }
 
 @Composable
@@ -469,9 +518,11 @@ private fun BottomBarItem(
         }
         Text(
             text = label,
-            fontSize = 8.5.sp,
+            fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
-            color = if (active) Green else Muted
+            color = if (active) Green else Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -609,32 +660,6 @@ private fun ChatListScreen(
                 statuses = statuses,
                 onOpenStatus = { viewerStatusId = it.id }
             )
-        }
-
-        if (chats.isNotEmpty()) {
-            if (statuses.isNotEmpty()) {
-                SectionLabel(
-                    text = "Quick chats",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 6.dp)
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(15.dp)
-            ) {
-                chats.take(6).forEach { chat ->
-                    QuickChat(
-                        chat = chat,
-                        onClick = { onOpenChat(chat.id) },
-                        onAvatarClick = { onOpenProfile(chat) }
-                    )
-                }
-            }
         } else {
             Spacer(Modifier.height(12.dp))
         }
@@ -731,68 +756,6 @@ private fun ChatListScreen(
                 onDismiss = { viewerStatusId = null }
             )
         }
-    }
-}
-
-@Composable
-private fun QuickChat(
-    chat: ChatEntity,
-    onClick: () -> Unit,
-    onAvatarClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .width(62.dp)
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .size(58.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onAvatarClick)
-                .border(
-                    width = 2.dp,
-                    brush = Brush.sweepGradient(
-                        listOf(Coral, Amber, Color(0xFF2FCB8A), Sky, Coral)
-                    ),
-                    shape = CircleShape
-                )
-                .padding(3.dp)
-        ) {
-            BrandAvatar(
-                name = chat.name.ifBlank { chat.id },
-                size = 52.dp,
-                isGroup = chat.isGroup,
-                avatarUrl = chat.avatarUrl
-            )
-            if (chat.unreadCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(Coral)
-                        .border(2.dp, Paper, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (chat.unreadCount > 9) "9+" else chat.unreadCount.toString(),
-                        color = Color.White,
-                        fontSize = 7.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = chat.name.ifBlank { chat.id },
-            style = MaterialTheme.typography.bodySmall,
-            color = Muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

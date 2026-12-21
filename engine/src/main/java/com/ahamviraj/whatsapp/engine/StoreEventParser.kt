@@ -145,7 +145,9 @@ internal object StoreEventParser {
                         avatarUrl = o.optString("avatarUrl"),
                         avatarFullUrl = o.optString("avatarFullUrl"),
                         phoneNumber = o.optString("phoneNumber"),
-                        about = o.optString("about")
+                        about = o.optString("about"),
+                        isChannel = o.optBoolean("isChannel"),
+                        isCommunity = o.optBoolean("isCommunity")
                     )
                 )
             }

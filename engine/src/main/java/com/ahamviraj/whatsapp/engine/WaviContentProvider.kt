@@ -113,7 +113,9 @@ class WaviContentProvider : ContentProvider() {
                         chat.avatarUrl,
                         chat.avatarFullUrl,
                         chat.phoneNumber,
-                        chat.about
+                        chat.about,
+                        if (chat.isChannel) 1 else 0,
+                        if (chat.isCommunity) 1 else 0
                     )
                 )
             }
@@ -254,7 +256,9 @@ class WaviContentProvider : ContentProvider() {
             "avatarUrl",
             "avatarFullUrl",
             "phoneNumber",
-            "about"
+            "about",
+            "isChannel",
+            "isCommunity"
         )
 
         private val MESSAGE_COLUMNS = arrayOf(

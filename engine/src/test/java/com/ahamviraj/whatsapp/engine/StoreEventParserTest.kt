@@ -173,7 +173,8 @@ class StoreEventParserTest {
               {"id":"chat-1","name":"Alice","isGroup":false,"unreadCount":2,
                "timestamp":10,"archived":false,"pinned":true,"lastMessageText":"Hi",
                "lastMessageTimestamp":11,"lastMessageFromMe":true,"avatarUrl":"https://a",
-               "avatarFullUrl":"https://a/full","phoneNumber":"+123","about":"hey"},
+               "avatarFullUrl":"https://a/full","phoneNumber":"+123","about":"hey",
+               "isChannel":true,"isCommunity":false},
               {"id":"","name":"ignored"},
               {"id":"chat-2"}
             ]
@@ -195,6 +196,8 @@ class StoreEventParserTest {
         assertEquals("https://a/full", first.avatarFullUrl)
         assertEquals("+123", first.phoneNumber)
         assertEquals("hey", first.about)
+        assertTrue(first.isChannel)
+        assertEquals(false, first.isCommunity)
         assertEquals(999L, first.updatedAt)
         assertEquals("chat-2", chats.last().id)
         assertTrue(StoreEventParser.parseChats(null).isEmpty())
