@@ -292,6 +292,40 @@ class WaviDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration7To8CreatesCallsTable() {
+        val dbName = createLegacyDatabase(version = 3) { db ->
+            insertV3Chat(db, id = "chat-7-8", name = "Ivan", avatarUrl = "preview.png")
+        }
+
+        val helper = openLegacySupportDatabase(dbName, version = 7)
+        try {
+            val db = helper.writableDatabase
+            WaviDatabase.MIGRATION_7_8.migrate(db)
+
+            db.execSQL(
+                "INSERT INTO calls (id, chatId, chatName, isGroup, outgoing, isVideo, " +
+                    "outcome, durationSeconds, timestamp, updatedAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(
+                    "call-1", "chat-7-8", "Ivan", 0, 1, 1,
+                    "Completed", 42, 1_700_000_000_000L, 1_700_000_005_000L
+                )
+            )
+            db.query(
+                "SELECT chatName, isVideo, outcome, durationSeconds FROM calls WHERE id = 'call-1'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Ivan", cursor.getString(0))
+                assertEquals(1, cursor.getInt(1))
+                assertEquals("Completed", cursor.getString(2))
+                assertEquals(42, cursor.getInt(3))
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
     private fun sampleStatus(id: String): StatusEntity = StatusEntity(
         id = id,
         name = "Status $id",
@@ -310,7 +344,7 @@ class WaviDatabaseMigrationTest {
             WaviDatabase::class.java,
             dbName
         )
-            .addMigrations(*WaviDatabase.MIGRATIONS_1_7)
+            .addMigrations(*WaviDatabase.MIGRATIONS_1_8)
             .allowMainThreadQueries()
             .build()
         openDatabases += database

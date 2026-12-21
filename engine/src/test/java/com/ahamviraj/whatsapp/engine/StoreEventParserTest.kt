@@ -204,6 +204,45 @@ class StoreEventParserTest {
     }
 
     @Test
+    fun parseCalls_skipsBlankIdsAndClampsDuration() {
+        val calls = StoreEventParser.parseCalls(
+            JSONArray(
+                """
+                [
+                  {"id":"call-1","chatId":"chat-1","chatName":"Alice","isGroup":false,
+                   "outgoing":true,"isVideo":true,"outcome":"Completed",
+                   "durationSeconds":425,"timestamp":1700000000},
+                  {"id":"","chatId":"chat-1"},
+                  {"id":"call-2","chatId":"","chatName":"Ignored"},
+                  {"id":"call-3","chatId":"group-1","chatName":"Team","isGroup":true,
+                   "outgoing":false,"isVideo":false,"outcome":"Missed",
+                   "durationSeconds":-4,"timestamp":1700000100}
+                ]
+                """.trimIndent()
+            ),
+            now = 900L
+        )
+
+        assertEquals(2, calls.size)
+        val first = calls.first()
+        assertEquals("call-1", first.id)
+        assertEquals("Alice", first.chatName)
+        assertTrue(first.outgoing)
+        assertTrue(first.isVideo)
+        assertEquals("Completed", first.outcome)
+        assertEquals(425, first.durationSeconds)
+        assertEquals(1_700_000_000L, first.timestamp)
+        assertEquals(900L, first.updatedAt)
+        val second = calls.last()
+        assertEquals("call-3", second.id)
+        assertTrue(second.isGroup)
+        assertFalse(second.outgoing)
+        assertEquals("Missed", second.outcome)
+        assertEquals(0, second.durationSeconds)
+        assertTrue(StoreEventParser.parseCalls(null).isEmpty())
+    }
+
+    @Test
     fun parseStatuses_includesMeAndSkipsBlankEntries() {
         val statuses = StoreEventParser.parseStatuses(
             JSONObject(

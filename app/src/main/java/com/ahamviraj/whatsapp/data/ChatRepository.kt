@@ -5,6 +5,7 @@ import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
 import com.ahamviraj.whatsapp.core.WaviContract
+import com.ahamviraj.whatsapp.core.db.CallEntity
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
@@ -32,6 +33,9 @@ class ChatRepository(context: Context) {
 
     fun observeStatuses(): Flow<List<StatusEntity>> =
         observe(WaviContract.statusesUri()) { queryStatuses() }
+
+    fun observeCalls(): Flow<List<CallEntity>> =
+        observe(WaviContract.callsUri()) { queryCalls() }
 
     fun observeMessages(
         chatId: String,
@@ -97,6 +101,16 @@ class ChatRepository(context: Context) {
         }
     }
 
+    private fun queryCalls(): List<CallEntity> {
+        val cursor = resolver.query(WaviContract.callsUri(), null, null, null, null)
+            ?: return emptyList()
+        return cursor.use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.toCall())
+            }
+        }
+    }
+
     private fun queryMessages(uri: Uri): List<MessageEntity> {
         val cursor = resolver.query(uri, null, null, null, null) ?: return emptyList()
         return cursor.use { c ->
@@ -135,6 +149,19 @@ class ChatRepository(context: Context) {
         latestTimestamp = getLong(getColumnIndexOrThrow("latestTimestamp")),
         unviewedCount = getInt(getColumnIndexOrThrow("unviewedCount")),
         itemsJson = getString(getColumnIndexOrThrow("itemsJson")).orEmpty(),
+        updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
+    )
+
+    private fun Cursor.toCall(): CallEntity = CallEntity(
+        id = getString(getColumnIndexOrThrow("id")),
+        chatId = getString(getColumnIndexOrThrow("chatId")),
+        chatName = getString(getColumnIndexOrThrow("chatName")).orEmpty(),
+        isGroup = getInt(getColumnIndexOrThrow("isGroup")) != 0,
+        outgoing = getInt(getColumnIndexOrThrow("outgoing")) != 0,
+        isVideo = getInt(getColumnIndexOrThrow("isVideo")) != 0,
+        outcome = getString(getColumnIndexOrThrow("outcome")).orEmpty(),
+        durationSeconds = getInt(getColumnIndexOrThrow("durationSeconds")),
+        timestamp = getLong(getColumnIndexOrThrow("timestamp")),
         updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
     )
 

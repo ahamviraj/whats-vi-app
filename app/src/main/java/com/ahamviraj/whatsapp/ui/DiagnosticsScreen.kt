@@ -90,7 +90,7 @@ internal fun DiagnosticsScreen(
                     corner = 13.dp
                 )
                 Text(
-                    text = "Engine health",
+                    text = "Settings",
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     modifier = Modifier.weight(1f)

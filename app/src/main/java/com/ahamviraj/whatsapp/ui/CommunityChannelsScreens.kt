@@ -51,11 +51,11 @@ import com.ahamviraj.whatsapp.ui.theme.Paper
 
 @Composable
 internal fun CommunityTabScreen(
-    communities: List<ChatEntity>,
+    groups: List<ChatEntity>,
     onOpenChat: (String) -> Unit
 ) {
-    val sorted = remember(communities) {
-        communities.sortedWith(
+    val sorted = remember(groups) {
+        groups.sortedWith(
             compareByDescending<ChatEntity> { it.unreadCount > 0 }
                 .thenByDescending { it.timestamp }
                 .thenBy { it.name.lowercase() }
@@ -69,9 +69,9 @@ internal fun CommunityTabScreen(
         TabHeader(
             title = "Community",
             subtitle = when (sorted.size) {
-                0 -> "Communities from your account"
-                1 -> "1 community"
-                else -> "${sorted.size} communities"
+                0 -> "Groups and communities from your account"
+                1 -> "1 group"
+                else -> "${sorted.size} groups"
             },
             icon = Icons.Rounded.Groups
         )
@@ -79,8 +79,8 @@ internal fun CommunityTabScreen(
         if (sorted.isEmpty()) {
             TabEmptyState(
                 icon = Icons.Rounded.Groups,
-                title = "No communities yet",
-                message = "Communities you belong to on your linked WhatsApp session will appear here."
+                title = "No groups yet",
+                message = "Groups and communities from your linked WhatsApp session will appear here."
             )
         } else {
             LazyColumn(
@@ -92,17 +92,17 @@ internal fun CommunityTabScreen(
             ) {
                 item(key = "community-label") {
                     SectionLabel(
-                        text = "Your communities",
+                        text = "Your groups",
                         trailing = sorted.size.toString(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 6.dp, top = 6.dp, bottom = 2.dp)
                     )
                 }
-                items(sorted, key = { it.id }) { community ->
+                items(sorted, key = { it.id }) { group ->
                     CommunityCard(
-                        community = community,
-                        onClick = { onOpenChat(community.id) }
+                        group = group,
+                        onClick = { onOpenChat(group.id) }
                     )
                 }
             }
@@ -112,10 +112,14 @@ internal fun CommunityTabScreen(
 
 @Composable
 private fun CommunityCard(
-    community: ChatEntity,
+    group: ChatEntity,
     onClick: () -> Unit
 ) {
-    val name = community.name.ifBlank { community.id }
+    val name = group.name.ifBlank { group.id }
+    val preview = remember(group.lastMessageText) {
+        chatPreviewText(group.lastMessageText)
+    }
+    val description = group.about.ifBlank { preview }
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -133,7 +137,7 @@ private fun CommunityCard(
                 name = name,
                 size = 48.dp,
                 isGroup = true,
-                avatarUrl = community.avatarUrl
+                avatarUrl = group.avatarUrl
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -148,19 +152,19 @@ private fun CommunityCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (community.timestamp > 0L) {
+                    if (group.timestamp > 0L) {
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = relativeTime(community.timestamp),
+                            text = relativeTime(group.timestamp),
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted
                         )
                     }
                 }
-                if (community.about.isNotBlank()) {
+                if (description.isNotBlank()) {
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = community.about,
+                        text = description,
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                         maxLines = 2,
@@ -174,13 +178,13 @@ private fun CommunityCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Community",
+                        text = if (group.isCommunity) "Community" else "Group",
                         style = MaterialTheme.typography.labelSmall,
                         color = Green,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.weight(1f))
-                    UnreadBadge(count = community.unreadCount)
+                    UnreadBadge(count = group.unreadCount)
                 }
             }
         }
@@ -340,7 +344,7 @@ private fun ChannelCard(
 }
 
 @Composable
-private fun TabHeader(
+internal fun TabHeader(
     title: String,
     subtitle: String,
     icon: ImageVector
@@ -384,7 +388,7 @@ private fun TabHeader(
 }
 
 @Composable
-private fun TabEmptyState(
+internal fun TabEmptyState(
     icon: ImageVector,
     title: String,
     message: String

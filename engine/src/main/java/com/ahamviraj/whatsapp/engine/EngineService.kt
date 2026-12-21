@@ -521,6 +521,12 @@ class EngineService : Service() {
                         WaviContentProvider.notifyStatuses(applicationContext)
                         Log.i(TAG, "Statuses snapshot: ${statuses.size}")
                     }
+                    "calls" -> {
+                        val calls = StoreEventParser.parseCalls(obj.optJSONArray("data"))
+                        db.callDao().replaceAll(calls)
+                        WaviContentProvider.notifyCalls(applicationContext)
+                        Log.i(TAG, "Calls snapshot: ${calls.size}")
+                    }
                     "message" -> {
                         val event = obj.optString("event", "add")
                         val message = obj.optJSONObject("data")?.let(StoreEventParser::parseMessage)

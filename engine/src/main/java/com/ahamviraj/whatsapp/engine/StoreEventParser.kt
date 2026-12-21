@@ -1,5 +1,6 @@
 package com.ahamviraj.whatsapp.engine
 
+import com.ahamviraj.whatsapp.core.db.CallEntity
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.StatusEntity
@@ -148,6 +149,32 @@ internal object StoreEventParser {
                         about = o.optString("about"),
                         isChannel = o.optBoolean("isChannel"),
                         isCommunity = o.optBoolean("isCommunity")
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseCalls(array: JSONArray?, now: Long = System.currentTimeMillis()): List<CallEntity> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val chatId = o.optString("chatId")
+                if (id.isBlank() || chatId.isBlank()) continue
+                add(
+                    CallEntity(
+                        id = id,
+                        chatId = chatId,
+                        chatName = o.optString("chatName"),
+                        isGroup = o.optBoolean("isGroup"),
+                        outgoing = o.optBoolean("outgoing"),
+                        isVideo = o.optBoolean("isVideo"),
+                        outcome = o.optString("outcome"),
+                        durationSeconds = o.optInt("durationSeconds").coerceAtLeast(0),
+                        timestamp = o.optLong("timestamp"),
+                        updatedAt = now
                     )
                 )
             }

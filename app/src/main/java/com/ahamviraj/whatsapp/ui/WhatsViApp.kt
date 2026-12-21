@@ -26,15 +26,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,13 +132,14 @@ fun WhatsViApp(
     }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
     val statuses by chatRepository.observeStatuses().collectAsState(initial = emptyList())
+    val calls by chatRepository.observeCalls().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
     val profileChat = chats.firstOrNull { it.id == profileChatId }
     val unreadTotal = remember(chats) {
-        chats.sumOf { if (it.isChannel || it.isCommunity) 0 else it.unreadCount }
+        chats.sumOf { if (it.isChannel || it.isGroup) 0 else it.unreadCount }
     }
     val communityUnread = remember(chats) {
-        chats.sumOf { if (it.isCommunity) it.unreadCount else 0 }
+        chats.sumOf { if (it.isGroup) it.unreadCount else 0 }
     }
     val channelUnread = remember(chats) {
         chats.sumOf { if (it.isChannel) it.unreadCount else 0 }
@@ -252,7 +253,7 @@ fun WhatsViApp(
                         communityUnread = communityUnread,
                         channelUnread = channelUnread,
                         onSelectTab = selectTab,
-                        onEngine = { showDiagnostics = true }
+                        onSettings = { showDiagnostics = true }
                     )
                 }
             }
@@ -302,17 +303,15 @@ fun WhatsViApp(
                     onSyncChat = onSyncChat
                 )
                 else -> when (mainTab) {
-                    MainTab.STATUS -> StatusTabScreen(
-                        statuses = statuses,
-                        mediaResults = mediaResults,
-                        sendResults = sendResults,
-                        messageActionResults = messageActionResults,
-                        onDownloadMedia = onDownloadMedia,
-                        onSendText = onSendText,
-                        onReactMessage = onReactMessage
+                    MainTab.CALLS -> CallsTabScreen(
+                        calls = calls,
+                        chats = chats,
+                        callAvailable = engineState.call.available,
+                        onOpenChat = { selectedChatId = it },
+                        onStartCall = onStartCall
                     )
                     MainTab.COMMUNITY -> CommunityTabScreen(
-                        communities = chats.filter { it.isCommunity },
+                        groups = chats.filter { it.isGroup },
                         onOpenChat = { selectedChatId = it }
                     )
                     MainTab.CHANNELS -> ChannelsTabScreen(
@@ -336,9 +335,9 @@ fun WhatsViApp(
                                     searchQuery = ""
                                 }
                             )
-                        } else if (chats.any { !it.isChannel && !it.isCommunity }) {
+                        } else if (chats.any { !it.isChannel && !it.isGroup }) {
                             ChatListScreen(
-                                chats = chats.filter { !it.isChannel && !it.isCommunity },
+                                chats = chats.filter { !it.isChannel && !it.isGroup },
                                 statuses = statuses,
                                 engineState = engineState,
                                 mediaResults = mediaResults,
@@ -399,7 +398,7 @@ private fun AppBottomBar(
     communityUnread: Int,
     channelUnread: Int,
     onSelectTab: (MainTab) -> Unit,
-    onEngine: () -> Unit
+    onSettings: () -> Unit
 ) {
     Surface(
         color = Paper.copy(alpha = 0.97f),
@@ -422,10 +421,10 @@ private fun AppBottomBar(
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
-                    icon = Icons.Rounded.RadioButtonUnchecked,
-                    label = "Status",
-                    active = activeTab == MainTab.STATUS,
-                    onClick = { onSelectTab(MainTab.STATUS) },
+                    icon = Icons.Rounded.Call,
+                    label = "Calls",
+                    active = activeTab == MainTab.CALLS,
+                    onClick = { onSelectTab(MainTab.CALLS) },
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
@@ -445,10 +444,10 @@ private fun AppBottomBar(
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
-                    icon = Icons.Rounded.HealthAndSafety,
-                    label = "Engine",
+                    icon = Icons.Rounded.Settings,
+                    label = "Settings",
                     active = false,
-                    onClick = onEngine,
+                    onClick = onSettings,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -458,7 +457,7 @@ private fun AppBottomBar(
 
 private enum class MainTab {
     CHATS,
-    STATUS,
+    CALLS,
     COMMUNITY,
     CHANNELS
 }
@@ -552,7 +551,6 @@ private fun ChatListScreen(
     val visibleChats = remember(chats, filter) {
         when (filter) {
             "Unread" -> chats.filter { it.unreadCount > 0 }
-            "Groups" -> chats.filter { it.isGroup }
             "Archived" -> chats.filter { it.archived }
             else -> chats
         }
@@ -603,8 +601,8 @@ private fun ChatListScreen(
                 }
             }
             IconTile(
-                imageVector = Icons.Rounded.HealthAndSafety,
-                contentDescription = "Engine health",
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Settings",
                 onClick = onOpenDiagnostics,
                 container = Card.copy(alpha = 0.72f),
                 tint = Green
@@ -681,11 +679,6 @@ private fun ChatListScreen(
                 selected = filter == "Unread",
                 onClick = { filter = "Unread" },
                 trailing = unreadCount.takeIf { it > 0 }?.let(::formatCount)
-            )
-            BrandChip(
-                label = "Groups",
-                selected = filter == "Groups",
-                onClick = { filter = "Groups" }
             )
             BrandChip(
                 label = "Archived",
@@ -900,7 +893,6 @@ private fun EmptyChatFilter(filter: String) {
         Text(
             text = when (filter) {
                 "Unread" -> "You're all caught up"
-                "Groups" -> "No group chats yet"
                 "Archived" -> "No archived chats"
                 else -> "No chats yet"
             },

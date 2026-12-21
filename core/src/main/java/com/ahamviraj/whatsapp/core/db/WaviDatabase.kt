@@ -8,14 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ChatEntity::class, MessageEntity::class, StatusEntity::class],
-    version = 7,
+    entities = [ChatEntity::class, MessageEntity::class, StatusEntity::class, CallEntity::class],
+    version = 8,
     exportSchema = true
 )
 abstract class WaviDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun messageDao(): MessageDao
     abstract fun statusDao(): StatusDao
+    abstract fun callDao(): CallDao
 
     companion object {
         @Volatile
@@ -129,6 +130,28 @@ abstract class WaviDatabase : RoomDatabase() {
             MIGRATION_5_6
         )
 
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `calls` (
+                        `id` TEXT NOT NULL,
+                        `chatId` TEXT NOT NULL,
+                        `chatName` TEXT NOT NULL,
+                        `isGroup` INTEGER NOT NULL,
+                        `outgoing` INTEGER NOT NULL,
+                        `isVideo` INTEGER NOT NULL,
+                        `outcome` TEXT NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `timestamp` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         internal val MIGRATIONS_1_7 = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -138,6 +161,16 @@ abstract class WaviDatabase : RoomDatabase() {
             MIGRATION_6_7
         )
 
+        internal val MIGRATIONS_1_8 = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8
+        )
+
         fun get(context: Context): WaviDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -145,7 +178,7 @@ abstract class WaviDatabase : RoomDatabase() {
                     WaviDatabase::class.java,
                     "wavi.db"
                 )
-                    .addMigrations(*MIGRATIONS_1_7)
+                    .addMigrations(*MIGRATIONS_1_8)
                     .build()
                     .also { instance = it }
             }

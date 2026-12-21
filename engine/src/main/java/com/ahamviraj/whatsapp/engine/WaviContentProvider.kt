@@ -8,6 +8,7 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import com.ahamviraj.whatsapp.core.WaviContract
+import com.ahamviraj.whatsapp.core.db.CallEntity
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
@@ -33,6 +34,7 @@ class WaviContentProvider : ContentProvider() {
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_SEARCH, MATCH_SEARCH)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATS, MATCH_STATS)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATUSES, MATCH_STATUSES)
+        addURI(WaviContract.AUTHORITY, WaviContract.PATH_CALLS, MATCH_CALLS)
     }
 
     override fun onCreate(): Boolean = true
@@ -69,6 +71,7 @@ class WaviContentProvider : ContentProvider() {
             messages = runBlocking { db.messageDao().count() }
         )
         MATCH_STATUSES -> statusesCursor(runBlocking { db.statusDao().getAll() })
+        MATCH_CALLS -> callsCursor(runBlocking { db.callDao().getAll() })
         else -> throw IllegalArgumentException("Unknown URI: $uri")
     }
 
@@ -78,6 +81,7 @@ class WaviContentProvider : ContentProvider() {
         MATCH_SEARCH -> WaviContract.MIME_SEARCH
         MATCH_STATS -> WaviContract.MIME_STATS
         MATCH_STATUSES -> WaviContract.MIME_STATUSES
+        MATCH_CALLS -> WaviContract.MIME_CALLS
         else -> null
     }
 
@@ -234,12 +238,33 @@ class WaviContentProvider : ContentProvider() {
             }
         }
 
+    private fun callsCursor(calls: List<CallEntity>): Cursor =
+        MatrixCursor(CALL_COLUMNS, calls.size).apply {
+            calls.forEach { call ->
+                addRow(
+                    arrayOf<Any?>(
+                        call.id,
+                        call.chatId,
+                        call.chatName,
+                        if (call.isGroup) 1 else 0,
+                        if (call.outgoing) 1 else 0,
+                        if (call.isVideo) 1 else 0,
+                        call.outcome,
+                        call.durationSeconds,
+                        call.timestamp,
+                        call.updatedAt
+                    )
+                )
+            }
+        }
+
     companion object {
         private const val MATCH_CHATS = 1
         private const val MATCH_MESSAGES = 2
         private const val MATCH_SEARCH = 3
         private const val MATCH_STATS = 4
         private const val MATCH_STATUSES = 5
+        private const val MATCH_CALLS = 6
 
         private val CHAT_COLUMNS = arrayOf(
             "id",
@@ -309,6 +334,19 @@ class WaviContentProvider : ContentProvider() {
             "updatedAt"
         )
 
+        private val CALL_COLUMNS = arrayOf(
+            "id",
+            "chatId",
+            "chatName",
+            "isGroup",
+            "outgoing",
+            "isVideo",
+            "outcome",
+            "durationSeconds",
+            "timestamp",
+            "updatedAt"
+        )
+
         fun notifyChats(context: Context) {
             context.contentResolver.notifyChange(WaviContract.chatsUri(), null)
         }
@@ -319,6 +357,10 @@ class WaviContentProvider : ContentProvider() {
 
         fun notifyStatuses(context: Context) {
             context.contentResolver.notifyChange(WaviContract.statusesUri(), null)
+        }
+
+        fun notifyCalls(context: Context) {
+            context.contentResolver.notifyChange(WaviContract.callsUri(), null)
         }
     }
 }

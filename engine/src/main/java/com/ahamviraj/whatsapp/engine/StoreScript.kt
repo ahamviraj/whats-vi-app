@@ -611,6 +611,53 @@ internal object StoreScript {
             } catch (e) { return false; }
           }
 
+          var lastCallsJson = null;
+          function callsSnapshot(cols) {
+            try {
+              var arr = cols.Chat ? (cols.Chat.getModelsArray() || []) : [];
+              var out = [];
+              for (var i = 0; i < arr.length; i++) {
+                var chat = arr[i];
+                var msgs = chat && chat.msgs && chat.msgs.getModelsArray
+                  ? (chat.msgs.getModelsArray() || []) : [];
+                var chatInfo = null;
+                for (var j = 0; j < msgs.length; j++) {
+                  var msg = msgs[j];
+                  if (!msg || (str(msg.type) || '') !== 'call_log') { continue; }
+                  var id = str(msg.id);
+                  if (!id) { continue; }
+                  if (!chatInfo) { chatInfo = serializeChat(chat, cols) || {}; }
+                  var chatId = str(chat.id);
+                  var fromMe = !!(msg.id && msg.id.fromMe);
+                  var outcome = str(msg.callOutcome) ||
+                    str(msg.__x_callOutcome) || '';
+                  var duration = Number(msg.callDuration || 0);
+                  if (!isFinite(duration) || duration < 0) { duration = 0; }
+                  var timestamp = Number(msg.t) || 0;
+                  out.push({
+                    id: id,
+                    chatId: chatId,
+                    chatName: chatInfo.name || str(chat.name) || chatId,
+                    isGroup: !!chatInfo.isGroup,
+                    outgoing: fromMe,
+                    isVideo: !!(msg.isVideoCall || msg.__x_isVideoCall),
+                    outcome: outcome,
+                    durationSeconds: Math.round(duration),
+                    timestamp: timestamp
+                  });
+                }
+              }
+              out.sort(function (a, b) { return b.timestamp - a.timestamp; });
+              var json = JSON.stringify(out);
+              if (json !== lastCallsJson) {
+                lastCallsJson = json;
+                post({ type: 'calls', data: out });
+              }
+            } catch (e) {
+              post({ type: 'error', error: 'calls: ' + (e && e.message ? e.message : e) });
+            }
+          }
+
           function chatsSnapshot(cols) {
             try {
               var arr = cols.Chat.getModelsArray() || [];
@@ -640,6 +687,7 @@ internal object StoreScript {
                 lastChatsJson = json;
                 post({ type: 'chats', data: out });
               }
+              callsSnapshot(cols);
               prefetchAvatars(cols);
             } catch (e) {
               post({ type: 'error', error: 'chats: ' + (e && e.message ? e.message : e) });
@@ -1983,6 +2031,9 @@ internal object StoreScript {
                 });
                 cols.Msg.on('change', function (msg) {
                   postMessage(msg, 'change');
+                  try {
+                    if (str(msg && msg.type) === 'call_log') { scheduleChats(); }
+                  } catch (e) {}
                 });
               }
             } catch (e) {}
