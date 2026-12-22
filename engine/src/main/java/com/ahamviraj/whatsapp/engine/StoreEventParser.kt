@@ -5,6 +5,7 @@ import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
+import com.ahamviraj.whatsapp.core.ipc.UserProfile
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -59,6 +60,18 @@ internal object StoreEventParser {
     data class CallCapabilityEvent(
         val available: Boolean,
         val reason: String
+    )
+
+    data class ProfileUpdateEvent(
+        val field: String,
+        val ok: Boolean,
+        val error: String,
+        val requestId: String
+    )
+
+    data class LogoutEvent(
+        val ok: Boolean,
+        val error: String
     )
 
     fun parseSendResult(obj: JSONObject): SendResultEvent = SendResultEvent(
@@ -120,6 +133,32 @@ internal object StoreEventParser {
         isVideo = obj.optBoolean("isVideo"),
         muted = obj.optBoolean("muted"),
         connectedAt = obj.optLong("connectedAt"),
+        error = obj.optString("error")
+    )
+
+    fun parseProfile(obj: JSONObject): UserProfile {
+        val data = obj.optJSONObject("data") ?: obj
+        val duration = data.optInt("aboutDuration", 86400)
+        return UserProfile(
+            loaded = data.optBoolean("loaded"),
+            name = data.optString("name"),
+            about = data.optString("about"),
+            aboutEmoji = data.optString("aboutEmoji"),
+            phone = data.optString("phone"),
+            avatarUrl = data.optString("avatarUrl"),
+            aboutDurationSeconds = if (duration > 0) duration else 86400
+        )
+    }
+
+    fun parseProfileUpdate(obj: JSONObject): ProfileUpdateEvent = ProfileUpdateEvent(
+        field = obj.optString("field"),
+        ok = obj.optBoolean("ok"),
+        error = obj.optString("error"),
+        requestId = obj.optString("requestId")
+    )
+
+    fun parseLogout(obj: JSONObject): LogoutEvent = LogoutEvent(
+        ok = obj.optBoolean("ok"),
         error = obj.optString("error")
     )
 

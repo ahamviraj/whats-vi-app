@@ -315,6 +315,70 @@ class StoreEventParserTest {
     }
 
     @Test
+    fun parseProfile_readsNestedDataAndDefaultsDuration() {
+        val profile = StoreEventParser.parseProfile(
+            JSONObject(
+                """
+                {
+                  "type": "profile",
+                  "data": {
+                    "loaded": true,
+                    "name": "Viraj",
+                    "about": "Hello",
+                    "aboutEmoji": "hi",
+                    "aboutDuration": 3600,
+                    "phone": "+123",
+                    "avatarUrl": "https://avatar"
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        assertTrue(profile.loaded)
+        assertEquals("Viraj", profile.name)
+        assertEquals("Hello", profile.about)
+        assertEquals("hi", profile.aboutEmoji)
+        assertEquals(3600, profile.aboutDurationSeconds)
+        assertEquals("+123", profile.phone)
+        assertEquals("https://avatar", profile.avatarUrl)
+
+        val defaults = StoreEventParser.parseProfile(JSONObject("{}"))
+        assertFalse(defaults.loaded)
+        assertEquals(86400, defaults.aboutDurationSeconds)
+        assertEquals("", defaults.name)
+    }
+
+    @Test
+    fun parseProfileUpdateAndLogout_preserveFailureDetails() {
+        val update = StoreEventParser.parseProfileUpdate(
+            JSONObject(
+                """
+                {
+                  "field": "name",
+                  "ok": false,
+                  "error": "name too long",
+                  "requestId": "req-5"
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("name", update.field)
+        assertFalse(update.ok)
+        assertEquals("name too long", update.error)
+        assertEquals("req-5", update.requestId)
+
+        val logout = StoreEventParser.parseLogout(
+            JSONObject("{\"ok\":false,\"error\":\"logout failed\"}")
+        )
+        assertFalse(logout.ok)
+        assertEquals("logout failed", logout.error)
+
+        val okLogout = StoreEventParser.parseLogout(JSONObject("{\"ok\":true}"))
+        assertTrue(okLogout.ok)
+        assertEquals("", okLogout.error)
+    }
+
+    @Test
     fun parseError_truncatesAndSafeFileName_sanitizes() {
         val longError = "x".repeat(250)
         assertEquals(

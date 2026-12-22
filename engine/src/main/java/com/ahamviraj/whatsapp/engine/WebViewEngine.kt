@@ -20,8 +20,10 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
 import androidx.core.content.ContextCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.Profile
@@ -37,6 +39,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLConnection
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -154,6 +157,90 @@ internal class WebViewEngine(
             "window.__WAVI_SNAPSHOT__ && window.__WAVI_SNAPSHOT__($arg, $limit)",
             null
         )
+    }
+
+    /** Reads the signed-in user's own profile from the page store. */
+    fun requestProfile(): Boolean = callJs("window.__WAVI_PROFILE_GET__")
+
+    fun setProfileName(name: String, requestId: String = ""): Boolean =
+        callJs(
+            "window.__WAVI_PROFILE_SET_NAME__",
+            JSONObject.quote(name),
+            JSONObject.quote(requestId)
+        )
+
+    fun setProfileAbout(about: String, emoji: String, requestId: String = ""): Boolean =
+        callJs(
+            "window.__WAVI_PROFILE_SET_ABOUT__",
+            JSONObject.quote(about),
+            JSONObject.quote(emoji),
+            JSONObject.quote(requestId)
+        )
+
+    /**
+     * Sends a local image to the page, which crops it to a square and uploads it
+     * as the signed-in user's profile picture.
+     */
+    fun setProfilePhoto(file: File, requestId: String = ""): Boolean {
+        val wv = webView ?: return false
+        if (!file.isFile || file.length() <= 0L) return false
+        cleanupUploads()
+        val token = UUID.randomUUID().toString()
+        val mimeType = URLConnection.guessContentTypeFromName(file.name)
+            ?.takeIf { it.startsWith("image/") }
+            ?: "image/jpeg"
+        outgoingUploads[token] = OutgoingUpload(
+            file = file,
+            mimeType = mimeType,
+            expiresAt = System.currentTimeMillis() + UPLOAD_TTL_MS
+        )
+        val url = "https://$UPLOAD_HOST$UPLOAD_PATH$token"
+        val js = "window.__WAVI_PROFILE_SET_PHOTO__ && " +
+            "window.__WAVI_PROFILE_SET_PHOTO__(" +
+            "${JSONObject.quote(url)},${JSONObject.quote(requestId)})"
+        wv.evaluateJavascript(js, null)
+        return true
+    }
+
+    fun deleteProfilePhoto(requestId: String = ""): Boolean =
+        callJs("window.__WAVI_PROFILE_DELETE_PHOTO__", JSONObject.quote(requestId))
+
+    /** Unlinks this device through WhatsApp Web's own logout flow. */
+    fun logout(): Boolean = callJs("window.__WAVI_LOGOUT__")
+
+    /**
+     * Wipes the linked session from this WebView and reloads WhatsApp Web so the
+     * login QR can be shown again.
+     */
+    fun clearSessionAndReload() {
+        mainHandler.post {
+            outgoingUploads.clear()
+            val wv = webView ?: return@post
+            try {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to clear cookies", t)
+            }
+            try {
+                WebStorage.getInstance().deleteAllData()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to clear web storage", t)
+            }
+            try {
+                WebViewDatabase.getInstance(context).clearFormData()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to clear form data", t)
+            }
+            try {
+                wv.clearCache(true)
+                wv.clearHistory()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to clear WebView cache", t)
+            }
+            Log.i(TAG, "Session cleared; reloading WhatsApp Web")
+            scheduleRecreate()
+        }
     }
 
     /** Sends a text message through the page's own send pipeline. */

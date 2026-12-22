@@ -37,4 +37,11 @@ object WaviConstants {
     const val CALL_ACTION_END = "end"
 
     const val BRIDGE_NAME = "WaviBridge"
+
+    const val PREF_NOTIFICATIONS = "wavi_notifications"
+    const val PREF_MESSAGE_NOTIFICATIONS = "message_notifications"
+    const val PREF_CALL_NOTIFICATIONS = "call_notifications"
+
+    const val PREF_THEME = "wavi_theme"
+    const val PREF_THEME_KEY = "theme_key"
 }

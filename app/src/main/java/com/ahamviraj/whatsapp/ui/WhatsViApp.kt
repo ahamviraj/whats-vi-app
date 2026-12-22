@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,8 +67,10 @@ import androidx.compose.ui.unit.sp
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.core.ipc.LogoutResult
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
+import com.ahamviraj.whatsapp.core.ipc.ProfileUpdateResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
 import com.ahamviraj.whatsapp.data.ChatRepository
 import com.ahamviraj.whatsapp.ui.theme.Card
@@ -77,8 +80,9 @@ import com.ahamviraj.whatsapp.ui.theme.Ink
 import com.ahamviraj.whatsapp.ui.theme.Line
 import com.ahamviraj.whatsapp.ui.theme.Mint
 import com.ahamviraj.whatsapp.ui.theme.Muted
-import com.ahamviraj.whatsapp.ui.theme.Night
 import com.ahamviraj.whatsapp.ui.theme.Paper
+import com.ahamviraj.whatsapp.ui.theme.WaviTheme
+import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
@@ -91,12 +95,23 @@ fun WhatsViApp(
     sendResults: SharedFlow<SendResult>,
     mediaResults: SharedFlow<MediaResult>,
     messageActionResults: SharedFlow<MessageActionResult>,
+    profileUpdateResults: SharedFlow<ProfileUpdateResult>,
+    logoutResults: SharedFlow<LogoutResult>,
+    theme: WaviTheme,
     notificationsAllowed: Boolean,
     online: Boolean,
     openChatId: String?,
     onOpenChatConsumed: () -> Unit,
     onActiveChatChanged: (String?) -> Unit,
     onOpenNotificationSettings: () -> Unit,
+    onSetNotificationPrefs: (Boolean, Boolean) -> Unit,
+    onRequestProfile: () -> Unit,
+    onUpdateProfileName: (String) -> Unit,
+    onUpdateProfileAbout: (String, String) -> Unit,
+    onPickProfilePhoto: () -> Unit,
+    onDeleteProfilePhoto: () -> Unit,
+    onSelectTheme: (WaviTheme) -> Unit,
+    onLogout: () -> Unit,
     onStartEngine: () -> Unit,
     onStopEngine: () -> Unit,
     onSyncNow: () -> Unit,
@@ -187,7 +202,7 @@ fun WhatsViApp(
         if (!online) startupVisible = false
     }
 
-    ConfigureStatusBars(useDarkIcons = !showDiagnostics)
+    ConfigureStatusBars(useDarkIcons = !theme.palette.dark)
     BackHandler(
         enabled = profileChatId != null ||
             showDiagnostics ||
@@ -220,6 +235,26 @@ fun WhatsViApp(
     LaunchedEffect(selectedChatId) {
         onActiveChatChanged(selectedChatId)
     }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        logoutResults.collect { result ->
+            if (result.ok) {
+                showDiagnostics = false
+                selectedChatId = null
+                profileChatId = null
+                searchOpen = false
+                searchQuery = ""
+                tabName = MainTab.CHATS.name
+                Toast.makeText(context, "Logged out", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    context,
+                    result.error.ifBlank { "Logout failed" },
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     val showBottomBar = !showDiagnostics &&
         qrText == null &&
@@ -244,7 +279,7 @@ fun WhatsViApp(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = if (showDiagnostics) Night else Paper,
+            containerColor = Paper,
             bottomBar = {
                 if (showBottomBar) {
                     AppBottomBar(
@@ -268,8 +303,18 @@ fun WhatsViApp(
                 showDiagnostics -> DiagnosticsScreen(
                     engineState = engineState,
                     notificationsAllowed = notificationsAllowed,
+                    profileUpdateResults = profileUpdateResults,
+                    logoutResults = logoutResults,
                     onBack = { showDiagnostics = false },
                     onOpenNotificationSettings = onOpenNotificationSettings,
+                    onSetNotificationPrefs = onSetNotificationPrefs,
+                    onRequestProfile = onRequestProfile,
+                    onUpdateProfileName = onUpdateProfileName,
+                    onUpdateProfileAbout = onUpdateProfileAbout,
+                    onPickProfilePhoto = onPickProfilePhoto,
+                    onDeleteProfilePhoto = onDeleteProfilePhoto,
+                    onSelectTheme = onSelectTheme,
+                    onLogout = onLogout,
                     onStartEngine = onStartEngine,
                     onStopEngine = onStopEngine,
                     onSyncNow = onSyncNow,

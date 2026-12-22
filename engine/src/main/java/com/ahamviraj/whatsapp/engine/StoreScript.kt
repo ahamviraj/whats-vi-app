@@ -2257,6 +2257,337 @@ internal object StoreScript {
             }
           }
 
+          function postProfileUpdate(field, ok, error, requestId) {
+            post({
+              type: 'profile-update-result',
+              field: field,
+              ok: !!ok,
+              error: error || '',
+              requestId: requestId || ''
+            });
+          }
+
+          function meAccounts(cols) {
+            var out = { pn: '', lid: '', contact: null };
+            try {
+              var meMod = window.require('WAWebUserPrefsMeUser');
+              if (meMod) {
+                if (typeof meMod.getMaybeMePnUser === 'function') {
+                  out.pn = str(meMod.getMaybeMePnUser());
+                }
+                if (typeof meMod.getMaybeMeLidUser === 'function') {
+                  out.lid = str(meMod.getMaybeMeLidUser());
+                }
+              }
+            } catch (e) {}
+            try {
+              if (cols && cols.Contact && typeof cols.Contact.get === 'function') {
+                if (out.pn) { out.contact = cols.Contact.get(out.pn); }
+                if (!out.contact && out.lid) { out.contact = cols.Contact.get(out.lid); }
+              }
+            } catch (e) {}
+            return out;
+          }
+
+          function myProfilePicThumb(cols, me) {
+            try {
+              if (cols && cols.ProfilePicThumb && typeof cols.ProfilePicThumb.get === 'function') {
+                if (me.pn) {
+                  var pnThumb = cols.ProfilePicThumb.get(me.pn);
+                  if (pnThumb) { return pnThumb; }
+                }
+                if (me.lid) {
+                  var lidThumb = cols.ProfilePicThumb.get(me.lid);
+                  if (lidThumb) { return lidThumb; }
+                }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          function profileSnapshot() {
+            var cols = window.__WAVI_COLS__;
+            if (!cols && window.require) {
+              try { cols = window.require('WAWebCollections'); } catch (e) { cols = null; }
+            }
+            if (!cols) {
+              post({ type: 'profile', data: { loaded: false } });
+              return;
+            }
+            try {
+              var me = meAccounts(cols);
+              var contact = me.contact;
+              var name = '';
+              var about = '';
+              var emoji = '';
+              var dur = 86400;
+              try {
+                var conn = window.require('WAWebConnModel').Conn;
+                name = str(conn && conn.pushname);
+              } catch (e) {}
+              if (contact) {
+                if (!name) { name = contactNameOf(contact); }
+                about = str(contact.textStatusString);
+                emoji = str(contact.textStatusEmoji);
+                var contactDur = Number(contact.textStatusEphemeralDuration);
+                if (contactDur > 0) { dur = contactDur; }
+              }
+              if (!name) {
+                try {
+                  name = str(window.require('WAWebUserPrefsGeneral').getPushname());
+                } catch (e) {}
+              }
+              var phone = '';
+              try { phone = str(contact && contact.phoneNumber); } catch (e) {}
+              if (!phone) { phone = phoneFromJid(me.pn || me.lid); }
+              if (phone && phone.charAt(0) !== '+') {
+                phone = '+' + phone.replace(/\D/g, '');
+              }
+              var thumb = myProfilePicThumb(cols, me);
+              var avatarUrl = fullThumbUrl(thumb) || thumbUrl(thumb);
+              post({
+                type: 'profile',
+                data: {
+                  loaded: true,
+                  name: name,
+                  about: about,
+                  aboutEmoji: emoji,
+                  aboutDuration: dur,
+                  phone: phone,
+                  avatarUrl: avatarUrl
+                }
+              });
+            } catch (e) {
+              post({ type: 'profile', data: { loaded: false } });
+            }
+          }
+
+          async function updateProfileName(name, requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var value = String(name == null ? '' : name).trim();
+              if (!value) { throw new Error('Name cannot be empty'); }
+              var maxLen = 25;
+              try {
+                var constants = window.require('WAWebPushNameConstants');
+                if (constants && constants.MAX_PUSHNAME_LENGTH) {
+                  maxLen = Number(constants.MAX_PUSHNAME_LENGTH) || 25;
+                }
+              } catch (e) {}
+              if (value.length > maxLen) {
+                throw new Error('Name must be ' + maxLen + ' characters or fewer');
+              }
+              var syncMod = window.require('WAWebPushNameSync');
+              var sync = syncMod && (syncMod.default || syncMod);
+              if (!sync || typeof sync.getPushnameMutation !== 'function') {
+                throw new Error('name update unavailable');
+              }
+              var mutation = sync.getPushnameMutation(Date.now(), value);
+              var core = window.require('WAWebSyncdCoreApi');
+              if (!core || typeof core.lockForSync !== 'function') {
+                throw new Error('sync unavailable');
+              }
+              await core.lockForSync([], [mutation], function () {
+                try {
+                  var action = window.require('WAWebSetPushnameLocallyAction');
+                  if (action && typeof action.setPushnameLocally === 'function') {
+                    action.setPushnameLocally(value);
+                  }
+                } catch (e) {}
+                return Promise.resolve();
+              });
+              postProfileUpdate('name', true, '', requestId);
+              setTimeout(function () { try { profileSnapshot(); } catch (e) {} }, 350);
+            } catch (e) {
+              postProfileUpdate('name', false, sendErrorText(e), requestId);
+            }
+          }
+
+          async function updateProfileAbout(text, emoji, requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var value = String(text == null ? '' : text);
+              var emojiValue = emoji ? String(emoji) : null;
+              if (!value) { emojiValue = null; }
+              var duration = 86400;
+              try {
+                duration = Number(
+                  window.require('WAWebEphemeralAboutDurationsUtils')
+                    .defaultTextStatusEphemeralDuration
+                ) || 86400;
+              } catch (e) {}
+              var bridge = window.require('WAWebContactTextStatusBridge');
+              if (!bridge || typeof bridge.setTextStatus !== 'function') {
+                throw new Error('about update unavailable');
+              }
+              var result = await bridge.setTextStatus(value, emojiValue, duration);
+              var status = result && result.result ? String(result.result) : '';
+              if (status !== 'SUCCESS') {
+                throw new Error(
+                  'about update failed' + (status ? ': ' + status : '')
+                );
+              }
+              try {
+                var me = meAccounts(cols);
+                var contact = me.contact || (
+                  cols.Contact && typeof cols.Contact.getMeContact === 'function'
+                    ? cols.Contact.getMeContact() : null
+                );
+                var update = window.require('WAWebUpdateTextStatusForContact');
+                if (contact && update &&
+                    typeof update.updateTextStatusForContact === 'function') {
+                  update.updateTextStatusForContact({
+                    contactId: contact.id,
+                    textString: value,
+                    emoji: emojiValue,
+                    ephemeralDuration: duration,
+                    newUpdateTime: window.require('WATimeUtils').unixTime(),
+                    source: 'set-self'
+                  });
+                }
+              } catch (e) {}
+              postProfileUpdate('about', true, '', requestId);
+              setTimeout(function () { try { profileSnapshot(); } catch (e) {} }, 350);
+            } catch (e) {
+              postProfileUpdate('about', false, sendErrorText(e), requestId);
+            }
+          }
+
+          function squareJpeg(bitmap, size) {
+            var canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            var ctx = canvas.getContext('2d');
+            var side = Math.min(bitmap.width, bitmap.height);
+            var sx = Math.max(0, (bitmap.width - side) / 2);
+            var sy = Math.max(0, (bitmap.height - side) / 2);
+            ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+            return canvas.toDataURL('image/jpeg', 0.9);
+          }
+
+          async function setProfilePhoto(url, requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var response = await fetch(url, { cache: 'no-store' });
+              if (!response.ok) {
+                throw new Error('photo read failed: HTTP ' + response.status);
+              }
+              var blob = await response.blob();
+              var bitmap = null;
+              try {
+                bitmap = await createImageBitmap(blob);
+              } catch (e) {
+                throw new Error('photo decode failed');
+              }
+              if (!bitmap || !bitmap.width || !bitmap.height) {
+                throw new Error('photo decode failed');
+              }
+              var full = squareJpeg(bitmap, 640);
+              var thumb = squareJpeg(bitmap, 96);
+              try { if (bitmap.close) { bitmap.close(); } } catch (e) {}
+              var me = meAccounts(cols);
+              var profilePicThumb = myProfilePicThumb(cols, me);
+              if (!profilePicThumb) { throw new Error('profile picture unavailable'); }
+              var action = null;
+              try { action = window.require('WAWebProfilePicThumbAction'); } catch (e) {}
+              if (action && typeof action.setProfilePic === 'function') {
+                await action.setProfilePic({
+                  full: full,
+                  thumb: thumb,
+                  profilePicThumb: profilePicThumb
+                });
+              } else {
+                var bridge = window.require('WAWebContactProfilePicThumbBridge');
+                if (!bridge || typeof bridge.sendSetPicture !== 'function') {
+                  throw new Error('photo update unavailable');
+                }
+                var result = await bridge.sendSetPicture(
+                  str(profilePicThumb.id), thumb, full
+                );
+                try {
+                  if (result) {
+                    profilePicThumb.set({ tag: result.tag, eurl: result.eurl });
+                  }
+                } catch (e) {}
+              }
+              postProfileUpdate('photo', true, '', requestId);
+              setTimeout(function () { try { profileSnapshot(); } catch (e) {} }, 900);
+            } catch (e) {
+              postProfileUpdate('photo', false, sendErrorText(e), requestId);
+            }
+          }
+
+          async function deleteProfilePhoto(requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var me = meAccounts(cols);
+              var profilePicThumb = myProfilePicThumb(cols, me);
+              if (!profilePicThumb) { throw new Error('profile picture unavailable'); }
+              var action = null;
+              try { action = window.require('WAWebProfilePicThumbAction'); } catch (e) {}
+              if (action && typeof action.deleteProfilePic === 'function') {
+                await action.deleteProfilePic({ profilePicThumb: profilePicThumb });
+              } else {
+                var bridge = window.require('WAWebContactProfilePicThumbBridge');
+                if (!bridge || typeof bridge.requestDeletePicture !== 'function') {
+                  throw new Error('photo update unavailable');
+                }
+                await bridge.requestDeletePicture(str(profilePicThumb.id));
+                try {
+                  profilePicThumb.set({ tag: undefined, eurl: undefined });
+                } catch (e) {}
+              }
+              postProfileUpdate('delete_photo', true, '', requestId);
+              setTimeout(function () { try { profileSnapshot(); } catch (e) {} }, 700);
+            } catch (e) {
+              postProfileUpdate('delete_photo', false, sendErrorText(e), requestId);
+            }
+          }
+
+          async function logout() {
+            var posted = false;
+            function finish(ok, error) {
+              if (posted) { return; }
+              posted = true;
+              post({ type: 'logout-result', ok: ok, error: error || '' });
+            }
+            try {
+              var socketMod = window.require('WAWebSocketModel');
+              var socket = socketMod && socketMod.Socket;
+              if (!socket || typeof socket.logout !== 'function') {
+                throw new Error('logout API unavailable');
+              }
+              var reasons = window.require('WAWebLogoutReasonConstants');
+              var reason = reasons && reasons.LogoutReason
+                ? reasons.LogoutReason.UserInitiated : undefined;
+              var trigger = reasons && reasons.LogoutTrigger
+                ? reasons.LogoutTrigger.LogoutMenu : undefined;
+              try {
+                var busMod = window.require('WAWebBackendEventBus');
+                var bus = busMod && busMod.BackendEventBus;
+                if (bus && typeof bus.onLogout === 'function') {
+                  bus.onLogout(function () { finish(true, ''); });
+                }
+              } catch (e) {}
+              var result = socket.logout(reason, trigger);
+              if (result && typeof result.then === 'function') {
+                result.then(
+                  function () { finish(true, ''); },
+                  function (e) { finish(false, sendErrorText(e)); }
+                );
+              }
+              // Socket.logout is fire-and-forget; wait for the backend logout event
+              // or the unpair request timeout before clearing the WebView session.
+              setTimeout(function () { finish(true, ''); }, 5000);
+            } catch (e) {
+              finish(false, sendErrorText(e));
+            }
+          }
+
           var attempts = 0;
           var lastChatsJson = null;
           function init() {
@@ -2283,6 +2614,32 @@ internal object StoreScript {
             }, 1000);
             chatsSnapshot(cols);
             statusesSnapshot(cols);
+            try { profileSnapshot(); } catch (e) {}
+            [1500, 5000, 12000, 25000, 60000].forEach(function (delay) {
+              setTimeout(function () {
+                try { profileSnapshot(); } catch (e) {}
+              }, delay);
+            });
+
+            var profilePending = null;
+            function scheduleProfile() {
+              if (profilePending) { return; }
+              profilePending = setTimeout(function () {
+                profilePending = null;
+                try { profileSnapshot(); } catch (e) {}
+              }, 800);
+            }
+            function onOwnProfileModelChange(model) {
+              try {
+                var id = model && model.id ? str(model.id) : '';
+                var me = meAccounts(cols);
+                if (!id || id === me.pn || id === me.lid) { scheduleProfile(); }
+              } catch (e) {
+                scheduleProfile();
+              }
+            }
+            try { cols.Contact.on('change', onOwnProfileModelChange); } catch (e) {}
+            try { cols.ProfilePicThumb.on('change', onOwnProfileModelChange); } catch (e) {}
 
             var pending = null;
             function scheduleChats() {
@@ -2484,6 +2841,50 @@ internal object StoreScript {
             setCallMuted(muted).catch(function (e) {
               postCallState('failed', activeCallModel(), sendErrorText(e));
             });
+          };
+
+          window.__WAVI_PROFILE_GET__ = function () {
+            try { profileSnapshot(); } catch (e) {}
+          };
+
+          window.__WAVI_PROFILE_SET_NAME__ = function (name, requestId) {
+            try {
+              updateProfileName(name, requestId);
+            } catch (e) {
+              postProfileUpdate('name', false, sendErrorText(e), requestId);
+            }
+          };
+
+          window.__WAVI_PROFILE_SET_ABOUT__ = function (text, emoji, requestId) {
+            try {
+              updateProfileAbout(text, emoji, requestId);
+            } catch (e) {
+              postProfileUpdate('about', false, sendErrorText(e), requestId);
+            }
+          };
+
+          window.__WAVI_PROFILE_SET_PHOTO__ = function (url, requestId) {
+            try {
+              setProfilePhoto(url, requestId);
+            } catch (e) {
+              postProfileUpdate('photo', false, sendErrorText(e), requestId);
+            }
+          };
+
+          window.__WAVI_PROFILE_DELETE_PHOTO__ = function (requestId) {
+            try {
+              deleteProfilePhoto(requestId);
+            } catch (e) {
+              postProfileUpdate('delete_photo', false, sendErrorText(e), requestId);
+            }
+          };
+
+          window.__WAVI_LOGOUT__ = function () {
+            try {
+              logout();
+            } catch (e) {
+              post({ type: 'logout-result', ok: false, error: sendErrorText(e) });
+            }
           };
 
           init();

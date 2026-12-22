@@ -32,6 +32,13 @@ object EngineIpc {
     const val MSG_MESSAGE_ACTION = 22
 
     const val MSG_MESSAGE_ACTION_RESULT = 23
+    const val MSG_PROFILE_REQUEST = 24
+    const val MSG_PROFILE_UPDATE = 25
+    const val MSG_PROFILE = 26
+    const val MSG_PROFILE_UPDATE_RESULT = 27
+    const val MSG_SET_NOTIFICATION_PREFS = 28
+    const val MSG_LOGOUT = 29
+    const val MSG_LOGOUT_RESULT = 30
 
     const val KEY_STATE = "state"
     const val KEY_QR = "qr"
@@ -74,6 +81,22 @@ object EngineIpc {
     const val KEY_CALL_CONNECTED_AT = "callConnectedAt"
     const val KEY_CALL_ERROR = "callError"
     const val KEY_CALL_MUTE = "callMute"
+
+    const val KEY_PROFILE_FIELD = "profileField"
+    const val KEY_PROFILE_NAME = "profileName"
+    const val KEY_PROFILE_ABOUT = "profileAbout"
+    const val KEY_PROFILE_ABOUT_EMOJI = "profileAboutEmoji"
+    const val KEY_PROFILE_ABOUT_DURATION = "profileAboutDuration"
+    const val KEY_PROFILE_PHONE = "profilePhone"
+    const val KEY_PROFILE_AVATAR_URL = "profileAvatarUrl"
+    const val KEY_PROFILE_LOADED = "profileLoaded"
+    const val KEY_MESSAGE_NOTIFICATIONS = "messageNotifications"
+    const val KEY_CALL_NOTIFICATIONS = "callNotifications"
+
+    const val PROFILE_FIELD_NAME = "name"
+    const val PROFILE_FIELD_ABOUT = "about"
+    const val PROFILE_FIELD_PHOTO = "photo"
+    const val PROFILE_FIELD_DELETE_PHOTO = "delete_photo"
 }
 
 /**
@@ -142,6 +165,38 @@ data class CallStateInfo(
 }
 
 /**
+ * The signed-in user's own WhatsApp profile as read from the WebView store.
+ * [loaded] is false until a snapshot has been received from the engine.
+ */
+data class UserProfile(
+    val loaded: Boolean = false,
+    val name: String = "",
+    val about: String = "",
+    val aboutEmoji: String = "",
+    val phone: String = "",
+    val avatarUrl: String = "",
+    val aboutDurationSeconds: Int = 86400
+)
+
+/**
+ * Outcome of an edit to the signed-in profile.
+ *
+ * [field] is one of: name, about, photo, delete_photo.
+ */
+data class ProfileUpdateResult(
+    val field: String = "",
+    val ok: Boolean = false,
+    val error: String = "",
+    val requestId: String = ""
+)
+
+/** Outcome of unlinking the current WhatsApp Web session. */
+data class LogoutResult(
+    val ok: Boolean = false,
+    val error: String = ""
+)
+
+/**
  * Snapshot of what the engine is doing, as observed by the UI.
  *
  * [qr] is the raw `data-ref` string from WhatsApp Web. It is sensitive (it links a
@@ -159,5 +214,8 @@ data class EngineUiState(
     val lastEventAt: Long = 0L,
     val lastError: String = "",
     val enginePid: Int = 0,
-    val call: CallStateInfo = CallStateInfo()
+    val call: CallStateInfo = CallStateInfo(),
+    val profile: UserProfile = UserProfile(),
+    val messageNotifications: Boolean = true,
+    val callNotifications: Boolean = true
 )

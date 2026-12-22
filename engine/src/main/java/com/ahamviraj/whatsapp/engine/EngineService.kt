@@ -29,6 +29,7 @@ import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.WaviDatabase
 import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
+import com.ahamviraj.whatsapp.core.ipc.UserProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,6 +102,22 @@ class EngineService : Service() {
 
     @Volatile
     private var callNotificationKey = ""
+
+    @Volatile
+    private var lastProfile = UserProfile()
+
+    @Volatile
+    private var messageNotificationsEnabled = true
+
+    @Volatile
+    private var callNotificationsEnabled = true
+
+    private var logoutPending = false
+    private val logoutTimeoutRunnable = object : Runnable {
+        override fun run() {
+            if (logoutPending) finishLogout(true, "")
+        }
+    }
 
     private val notifiedMessageIds = LinkedHashSet<String>()
 
@@ -330,6 +347,101 @@ class EngineService : Service() {
                         broadcastCallFailure("engine unavailable")
                     }
                 }
+                EngineIpc.MSG_PROFILE_REQUEST -> {
+                    if (storeReady) {
+                        if (!engine.requestProfile()) broadcastProfile()
+                    } else {
+                        broadcastProfile()
+                    }
+                }
+                EngineIpc.MSG_PROFILE_UPDATE -> {
+                    val field = msg.data.getString(EngineIpc.KEY_PROFILE_FIELD).orEmpty()
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    if (!storeReady) {
+                        broadcastProfileUpdateResult(
+                            field, false, "engine not ready", requestId
+                        )
+                    } else {
+                        var accepted: Boolean? = null
+                        when (field) {
+                            EngineIpc.PROFILE_FIELD_NAME -> accepted = engine.setProfileName(
+                                msg.data.getString(EngineIpc.KEY_PROFILE_NAME).orEmpty(),
+                                requestId
+                            )
+                            EngineIpc.PROFILE_FIELD_ABOUT -> accepted = engine.setProfileAbout(
+                                msg.data.getString(EngineIpc.KEY_PROFILE_ABOUT).orEmpty(),
+                                msg.data.getString(EngineIpc.KEY_PROFILE_ABOUT_EMOJI).orEmpty(),
+                                requestId
+                            )
+                            EngineIpc.PROFILE_FIELD_PHOTO -> {
+                                val file = File(
+                                    msg.data.getString(EngineIpc.KEY_FILE_PATH).orEmpty()
+                                )
+                                if (!file.isFile || file.length() <= 0L) {
+                                    broadcastProfileUpdateResult(
+                                        field, false, "photo file not found", requestId
+                                    )
+                                } else {
+                                    accepted = engine.setProfilePhoto(file, requestId)
+                                }
+                            }
+                            EngineIpc.PROFILE_FIELD_DELETE_PHOTO -> accepted =
+                                engine.deleteProfilePhoto(requestId)
+                            else -> broadcastProfileUpdateResult(
+                                field, false, "invalid profile field", requestId
+                            )
+                        }
+                        if (accepted == false) {
+                            broadcastProfileUpdateResult(
+                                field, false, "engine unavailable", requestId
+                            )
+                        }
+                    }
+                }
+                EngineIpc.MSG_SET_NOTIFICATION_PREFS -> {
+                    messageNotificationsEnabled = msg.data.getBoolean(
+                        EngineIpc.KEY_MESSAGE_NOTIFICATIONS,
+                        messageNotificationsEnabled
+                    )
+                    callNotificationsEnabled = msg.data.getBoolean(
+                        EngineIpc.KEY_CALL_NOTIFICATIONS,
+                        callNotificationsEnabled
+                    )
+                    applicationContext.getSharedPreferences(
+                        WaviConstants.PREF_NOTIFICATIONS,
+                        MODE_PRIVATE
+                    ).edit()
+                        .putBoolean(
+                            WaviConstants.PREF_MESSAGE_NOTIFICATIONS,
+                            messageNotificationsEnabled
+                        )
+                        .putBoolean(
+                            WaviConstants.PREF_CALL_NOTIFICATIONS,
+                            callNotificationsEnabled
+                        )
+                        .apply()
+                    if (!messageNotificationsEnabled) cancelMessageNotifications()
+                    callNotificationKey = ""
+                    updateCallNotification()
+                    broadcastStats()
+                }
+                EngineIpc.MSG_LOGOUT -> {
+                    if (logoutPending) {
+                        Log.i(TAG, "Logout already in progress")
+                    } else if (!storeReady && lastQr != null) {
+                        logoutPending = true
+                        finishLogout(true, "")
+                    } else if (!engine.logout()) {
+                        broadcastLogoutResult(false, "engine unavailable")
+                    } else {
+                        logoutPending = true
+                        callForegroundHandler.removeCallbacks(logoutTimeoutRunnable)
+                        callForegroundHandler.postDelayed(
+                            logoutTimeoutRunnable,
+                            LOGOUT_TIMEOUT_MS
+                        )
+                    }
+                }
                 EngineIpc.MSG_SET_UI_STATE -> {
                     appVisible = msg.data.getBoolean(EngineIpc.KEY_APP_VISIBLE, appVisible)
                     activeChatId = if (appVisible) {
@@ -356,6 +468,7 @@ class EngineService : Service() {
                         sendQrTo(client)
                         sendStatsTo(client)
                         sendCallStateTo(client)
+                        sendProfileTo(client)
                     }
                 }
                 EngineIpc.MSG_UNSUBSCRIBE -> {
@@ -380,6 +493,18 @@ class EngineService : Service() {
             WebView.setDataDirectorySuffix("engine")
         }
 
+        val notifPrefs = applicationContext.getSharedPreferences(
+            WaviConstants.PREF_NOTIFICATIONS,
+            MODE_PRIVATE
+        )
+        messageNotificationsEnabled = notifPrefs.getBoolean(
+            WaviConstants.PREF_MESSAGE_NOTIFICATIONS,
+            true
+        )
+        callNotificationsEnabled = notifPrefs.getBoolean(
+            WaviConstants.PREF_CALL_NOTIFICATIONS,
+            true
+        )
         engine = WebViewEngine(
             applicationContext,
             ::onEngineState,
@@ -468,6 +593,7 @@ class EngineService : Service() {
         lastQr = qr
         Log.i(TAG, if (qr == null) "QR cleared" else "QR available (length=${qr.length})")
         broadcastQr()
+        if (qr != null && logoutPending) finishLogout(true, "")
     }
 
     private fun onStoreEvent(json: String) {
@@ -483,6 +609,7 @@ class EngineService : Service() {
                         notificationsEnabledAt = System.currentTimeMillis() / 1000
                         lastError = ""
                         Log.i(TAG, "Store ready")
+                        callForegroundHandler.post { engine.requestProfile() }
                         publishStats()
                     }
                     "chats" -> {
@@ -568,6 +695,33 @@ class EngineService : Service() {
                             ?.let(StoreEventParser::parseCallState)
                             ?: CallStateInfo()
                         applyCallState(call)
+                    }
+                    "profile" -> {
+                        lastProfile = StoreEventParser.parseProfile(obj)
+                        broadcastProfile()
+                    }
+                    "profile-update-result" -> {
+                        val result = StoreEventParser.parseProfileUpdate(obj)
+                        Log.i(
+                            TAG,
+                            "Profile update field=${result.field} ok=${result.ok}" +
+                                if (result.ok) "" else " error=${result.error}"
+                        )
+                        broadcastProfileUpdateResult(
+                            result.field,
+                            result.ok,
+                            result.error,
+                            result.requestId
+                        )
+                    }
+                    "logout-result" -> {
+                        val result = StoreEventParser.parseLogout(obj)
+                        Log.i(
+                            TAG,
+                            "Logout result ok=${result.ok}" +
+                                if (result.ok) "" else " error=${result.error}"
+                        )
+                        finishLogout(result.ok, result.error)
                     }
                     "send-result" -> {
                         val result = StoreEventParser.parseSendResult(obj)
@@ -739,6 +893,11 @@ class EngineService : Service() {
             putLong(EngineIpc.KEY_LAST_EVENT_AT, lastEventAt)
             putString(EngineIpc.KEY_LAST_ERROR, lastError)
             putInt(EngineIpc.KEY_ENGINE_PID, android.os.Process.myPid())
+            putBoolean(
+                EngineIpc.KEY_MESSAGE_NOTIFICATIONS,
+                messageNotificationsEnabled
+            )
+            putBoolean(EngineIpc.KEY_CALL_NOTIFICATIONS, callNotificationsEnabled)
         }
         try {
             client.send(msg)
@@ -795,6 +954,141 @@ class EngineService : Service() {
                 clients.remove(client)
                 Log.w(TAG, "Dropping action-result client: ${e.message}")
             }
+        }
+    }
+
+    private fun broadcastProfile() {
+        clients.forEach { sendProfileTo(it) }
+    }
+
+    private fun sendProfileTo(client: Messenger) {
+        val profile = lastProfile
+        val msg = Message.obtain(null, EngineIpc.MSG_PROFILE)
+        msg.data = Bundle().apply {
+            putBoolean(EngineIpc.KEY_PROFILE_LOADED, profile.loaded)
+            putString(EngineIpc.KEY_PROFILE_NAME, profile.name)
+            putString(EngineIpc.KEY_PROFILE_ABOUT, profile.about)
+            putString(EngineIpc.KEY_PROFILE_ABOUT_EMOJI, profile.aboutEmoji)
+            putInt(
+                EngineIpc.KEY_PROFILE_ABOUT_DURATION,
+                profile.aboutDurationSeconds
+            )
+            putString(EngineIpc.KEY_PROFILE_PHONE, profile.phone)
+            putString(EngineIpc.KEY_PROFILE_AVATAR_URL, profile.avatarUrl)
+        }
+        try {
+            client.send(msg)
+        } catch (e: RemoteException) {
+            clients.remove(client)
+            Log.w(TAG, "Dropping profile client: ${e.message}")
+        }
+    }
+
+    private fun broadcastProfileUpdateResult(
+        field: String,
+        ok: Boolean,
+        error: String,
+        requestId: String
+    ) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_PROFILE_UPDATE_RESULT)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_PROFILE_FIELD, field)
+                putBoolean(EngineIpc.KEY_OK, ok)
+                putString(EngineIpc.KEY_ERROR, error)
+                putString(EngineIpc.KEY_REQUEST_ID, requestId)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping profile-result client: ${e.message}")
+            }
+        }
+    }
+
+    private fun broadcastLogoutResult(ok: Boolean, error: String) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_LOGOUT_RESULT)
+            msg.data = Bundle().apply {
+                putBoolean(EngineIpc.KEY_OK, ok)
+                putString(EngineIpc.KEY_ERROR, error)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping logout-result client: ${e.message}")
+            }
+        }
+    }
+
+    private fun finishLogout(ok: Boolean, error: String) {
+        callForegroundHandler.post {
+            if (!logoutPending) {
+                Log.i(TAG, "Ignoring duplicate logout completion")
+                return@post
+            }
+            logoutPending = false
+            callForegroundHandler.removeCallbacks(logoutTimeoutRunnable)
+            if (!ok) {
+                broadcastLogoutResult(false, error.ifBlank { "logout failed" })
+                return@post
+            }
+            serviceScope.launch {
+                try {
+                    db.chatDao().clear()
+                    db.messageDao().clear()
+                    db.statusDao().clear()
+                    db.callDao().clear()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to clear cache on logout", t)
+                }
+                mediaTransfers.values.forEach(::discardTransfer)
+                mediaTransfers.clear()
+                try {
+                    File(cacheDir, MEDIA_CACHE_DIR)
+                        .listFiles()
+                        ?.forEach { it.deleteRecursively() }
+                } catch (_: Throwable) {
+                }
+                withContext(Dispatchers.Main) {
+                    storeReady = false
+                    notificationsEnabledAt = 0L
+                    lastProfile = UserProfile()
+                    lastChatCount = 0
+                    lastMessageCount = 0
+                    lastError = ""
+                    lastState = "loading"
+                    lastQr = null
+                    deletedMessageIds.clear()
+                    synchronized(notifiedMessageIds) { notifiedMessageIds.clear() }
+                    resetCallState()
+                    cancelMessageNotifications()
+                    engine.clearSessionAndReload()
+                    WaviContentProvider.notifyChats(applicationContext)
+                    WaviContentProvider.notifyStatuses(applicationContext)
+                    WaviContentProvider.notifyCalls(applicationContext)
+                    broadcastProfile()
+                    broadcastState()
+                    broadcastQr()
+                    broadcastStats()
+                    broadcastLogoutResult(true, "")
+                }
+            }
+        }
+    }
+
+    private fun cancelMessageNotifications() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            val base = WaviConstants.MESSAGES_NOTIFICATION_ID_BASE
+            manager.activeNotifications.forEach { entry ->
+                val id = entry.id
+                if (id >= base && id < base + 10_000) manager.cancel(id)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to cancel message notifications", t)
         }
     }
 
@@ -988,18 +1282,29 @@ class EngineService : Service() {
         } else {
             Log.i(TAG, "Posting call notification phase=${call.phase}")
             getSystemService(NotificationManager::class.java)
-                .notify(WaviConstants.CALLS_NOTIFICATION_ID, buildCallNotification(call))
+                .notify(
+                    WaviConstants.CALLS_NOTIFICATION_ID,
+                    buildCallNotification(call, silent = !callNotificationsEnabled)
+                )
         }
     }
 
-    private fun buildCallNotification(call: CallStateInfo): Notification {
+    private fun buildCallNotification(
+        call: CallStateInfo,
+        silent: Boolean = false
+    ): Notification {
         val title = call.peerName.ifBlank { call.chatId.ifBlank { "WhatsApp call" } }
         val person = Person.Builder()
             .setName(title)
             .setImportant(true)
             .build()
         val open = callPendingIntent(WaviConstants.CALL_ACTION_OPEN, call, 100)
-        val builder = NotificationCompat.Builder(this, WaviConstants.CALLS_NOTIFICATION_CHANNEL)
+        val channel = if (silent) {
+            WaviConstants.ENGINE_NOTIFICATION_CHANNEL
+        } else {
+            WaviConstants.CALLS_NOTIFICATION_CHANNEL
+        }
+        val builder = NotificationCompat.Builder(this, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title)
             .setContentText(callText(call))
@@ -1011,7 +1316,7 @@ class EngineService : Service() {
             .setContentIntent(open)
 
         if (call.isRinging) {
-            builder.setFullScreenIntent(open, true)
+            if (!silent) builder.setFullScreenIntent(open, true)
             builder.setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
                     person,
@@ -1106,6 +1411,7 @@ class EngineService : Service() {
         if (notificationsEnabledAt <= 0L) return
         if (message.timestamp > 0 && message.timestamp < notificationsEnabledAt) return
         if (!isNotifiableType(message.type)) return
+        if (!messageNotificationsEnabled) return
         if (!rememberNotified(message.id)) return
 
         val chat = runCatching { db.chatDao().get(message.chatId) }.getOrNull()
@@ -1243,6 +1549,8 @@ class EngineService : Service() {
         activeChatId = null
         notificationsEnabledAt = 0L
         lastChatCount = 0
+        logoutPending = false
+        callForegroundHandler.removeCallbacks(logoutTimeoutRunnable)
         lastMessageCount = 0
         mediaTransfers.values.forEach(::discardTransfer)
         mediaTransfers.clear()
@@ -1288,7 +1596,7 @@ class EngineService : Service() {
             WaviConstants.ENGINE_NOTIFICATION_ID
         }
         val notification = if (hasCall) {
-            buildCallNotification(lastCall)
+            buildCallNotification(lastCall, silent = !callNotificationsEnabled)
         } else {
             buildNotification(lastState)
         }
@@ -1430,5 +1738,6 @@ class EngineService : Service() {
         const val MAX_NOTIFICATION_BODY_LENGTH = 240
         const val PENDING_END_RETRY_MS = 1200L
         const val PENDING_END_TIMEOUT_MS = 12000L
+        const val LOGOUT_TIMEOUT_MS = 15000L
     }
 }

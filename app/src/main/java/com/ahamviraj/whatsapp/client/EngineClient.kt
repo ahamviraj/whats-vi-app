@@ -16,9 +16,12 @@ import androidx.core.content.ContextCompat
 import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
+import com.ahamviraj.whatsapp.core.ipc.LogoutResult
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
+import com.ahamviraj.whatsapp.core.ipc.ProfileUpdateResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
+import com.ahamviraj.whatsapp.core.ipc.UserProfile
 import com.ahamviraj.whatsapp.engine.EngineService
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +54,14 @@ class EngineClient(context: Context) {
         MutableSharedFlow<MessageActionResult>(extraBufferCapacity = 8)
     val messageActionResults: SharedFlow<MessageActionResult> =
         _messageActionResults.asSharedFlow()
+
+    private val _profileUpdateResults =
+        MutableSharedFlow<ProfileUpdateResult>(extraBufferCapacity = 8)
+    val profileUpdateResults: SharedFlow<ProfileUpdateResult> =
+        _profileUpdateResults.asSharedFlow()
+
+    private val _logoutResults = MutableSharedFlow<LogoutResult>(extraBufferCapacity = 4)
+    val logoutResults: SharedFlow<LogoutResult> = _logoutResults.asSharedFlow()
 
     private var serviceMessenger: Messenger? = null
     private var bound = false
@@ -103,6 +114,14 @@ class EngineClient(context: Context) {
                             enginePid = data.getInt(
                                 EngineIpc.KEY_ENGINE_PID,
                                 it.enginePid
+                            ),
+                            messageNotifications = data.getBoolean(
+                                EngineIpc.KEY_MESSAGE_NOTIFICATIONS,
+                                it.messageNotifications
+                            ),
+                            callNotifications = data.getBoolean(
+                                EngineIpc.KEY_CALL_NOTIFICATIONS,
+                                it.callNotifications
                             )
                         )
                     }
@@ -147,6 +166,30 @@ class EngineClient(context: Context) {
                 EngineIpc.MSG_CALL_STATE -> {
                     val call = msg.data.toCallState()
                     _state.update { it.copy(call = call) }
+                }
+                EngineIpc.MSG_PROFILE -> {
+                    val profile = msg.data.toUserProfile()
+                    _state.update { it.copy(profile = profile) }
+                }
+                EngineIpc.MSG_PROFILE_UPDATE_RESULT -> {
+                    val data = msg.data
+                    _profileUpdateResults.tryEmit(
+                        ProfileUpdateResult(
+                            field = data.getString(EngineIpc.KEY_PROFILE_FIELD).orEmpty(),
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
+                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                        )
+                    )
+                }
+                EngineIpc.MSG_LOGOUT_RESULT -> {
+                    val data = msg.data
+                    _logoutResults.tryEmit(
+                        LogoutResult(
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty()
+                        )
+                    )
                 }
                 else -> super.handleMessage(msg)
             }
@@ -383,6 +426,73 @@ class EngineClient(context: Context) {
             putBoolean(EngineIpc.KEY_CALL_MUTE, muted)
         }
 
+    fun requestProfile() {
+        sendCommand(EngineIpc.MSG_PROFILE_REQUEST)
+    }
+
+    fun updateProfileName(name: String): Boolean =
+        sendProfileUpdate(EngineIpc.PROFILE_FIELD_NAME) {
+            putString(EngineIpc.KEY_PROFILE_NAME, name)
+        }
+
+    fun updateProfileAbout(about: String, emoji: String = ""): Boolean =
+        sendProfileUpdate(EngineIpc.PROFILE_FIELD_ABOUT) {
+            putString(EngineIpc.KEY_PROFILE_ABOUT, about)
+            putString(EngineIpc.KEY_PROFILE_ABOUT_EMOJI, emoji)
+        }
+
+    fun updateProfilePhoto(filePath: String): Boolean =
+        sendProfileUpdate(EngineIpc.PROFILE_FIELD_PHOTO) {
+            putString(EngineIpc.KEY_FILE_PATH, filePath)
+        }
+
+    fun deleteProfilePhoto(): Boolean =
+        sendProfileUpdate(EngineIpc.PROFILE_FIELD_DELETE_PHOTO) {}
+
+    private fun sendProfileUpdate(field: String, fill: Bundle.() -> Unit): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_PROFILE_UPDATE)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_PROFILE_FIELD, field)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+            fill()
+        }
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Profile update $field failed", e)
+            false
+        }
+    }
+
+    fun setNotificationPrefs(messageNotifications: Boolean, callNotifications: Boolean) {
+        val messenger = serviceMessenger ?: return
+        val msg = Message.obtain(null, EngineIpc.MSG_SET_NOTIFICATION_PREFS)
+        msg.data = Bundle().apply {
+            putBoolean(EngineIpc.KEY_MESSAGE_NOTIFICATIONS, messageNotifications)
+            putBoolean(EngineIpc.KEY_CALL_NOTIFICATIONS, callNotifications)
+        }
+        try {
+            messenger.send(msg)
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Notification prefs update failed", e)
+        }
+    }
+
+    fun logout(): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val msg = Message.obtain(null, EngineIpc.MSG_LOGOUT)
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Logout failed", e)
+            false
+        }
+    }
+
     private fun sendCallCommand(what: Int, fill: Bundle.() -> Unit): Boolean {
         val messenger = serviceMessenger ?: return false
         val msg = Message.obtain(null, what)
@@ -408,6 +518,17 @@ class EngineClient(context: Context) {
         muted = getBoolean(EngineIpc.KEY_CALL_MUTED),
         connectedAt = getLong(EngineIpc.KEY_CALL_CONNECTED_AT),
         error = getString(EngineIpc.KEY_CALL_ERROR).orEmpty()
+    )
+
+    private fun Bundle.toUserProfile(): UserProfile = UserProfile(
+        loaded = getBoolean(EngineIpc.KEY_PROFILE_LOADED),
+        name = getString(EngineIpc.KEY_PROFILE_NAME).orEmpty(),
+        about = getString(EngineIpc.KEY_PROFILE_ABOUT).orEmpty(),
+        aboutEmoji = getString(EngineIpc.KEY_PROFILE_ABOUT_EMOJI).orEmpty(),
+        aboutDurationSeconds = getInt(EngineIpc.KEY_PROFILE_ABOUT_DURATION)
+            .takeIf { it > 0 } ?: 86400,
+        phone = getString(EngineIpc.KEY_PROFILE_PHONE).orEmpty(),
+        avatarUrl = getString(EngineIpc.KEY_PROFILE_AVATAR_URL).orEmpty()
     )
 
     private fun sendUiState() {

@@ -6,8 +6,11 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,6 +26,10 @@ import com.ahamviraj.whatsapp.core.WaviConstants
 import com.ahamviraj.whatsapp.data.ChatRepository
 import com.ahamviraj.whatsapp.ui.WhatsViApp
 import com.ahamviraj.whatsapp.ui.theme.WhatsViTheme
+import com.ahamviraj.whatsapp.ui.theme.currentTheme
+import com.ahamviraj.whatsapp.ui.theme.loadTheme
+import com.ahamviraj.whatsapp.ui.theme.selectTheme
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -33,6 +40,28 @@ class MainActivity : ComponentActivity() {
     private val notificationsAllowed = mutableStateOf(false)
     private val online = mutableStateOf(true)
     private var activeChatId: String? = null
+    private var pendingProfilePhotoPath: String? = null
+    private var profilePhotoAttempts = 0
+    private val profilePhotoHandler = Handler(Looper.getMainLooper())
+    private val profilePhotoSendRunnable = object : Runnable {
+        override fun run() {
+            val path = pendingProfilePhotoPath ?: return
+            if (engineClient.updateProfilePhoto(path)) {
+                pendingProfilePhotoPath = null
+                profilePhotoAttempts = 0
+            } else if (++profilePhotoAttempts < 25) {
+                profilePhotoHandler.postDelayed(this, 400)
+            } else {
+                pendingProfilePhotoPath = null
+                profilePhotoAttempts = 0
+                Toast.makeText(
+                    this@MainActivity,
+                    "Engine unavailable",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     private val connectivityManager by lazy {
         getSystemService(ConnectivityManager::class.java)
@@ -64,10 +93,17 @@ class MainActivity : ComponentActivity() {
             NotificationManagerCompat.from(this).areNotificationsEnabled()
     }
 
+    private val profilePhotoPicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        handleProfilePhotoResult(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         engineClient = EngineClient(applicationContext)
         chatRepository = ChatRepository(applicationContext)
+        loadTheme(applicationContext)
         connectivityManager.registerDefaultNetworkCallback(networkCallback)
         online.value = hasInternet()
         requestNotificationPermissionIfNeeded()
@@ -76,6 +112,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val engineState by engineClient.state.collectAsState()
+            val theme = currentTheme
             WhatsViTheme {
                 WhatsViApp(
                     engineState = engineState,
@@ -83,12 +120,25 @@ class MainActivity : ComponentActivity() {
                     sendResults = engineClient.sendResults,
                     mediaResults = engineClient.mediaResults,
                     messageActionResults = engineClient.messageActionResults,
+                    profileUpdateResults = engineClient.profileUpdateResults,
+                    logoutResults = engineClient.logoutResults,
+                    theme = theme,
                     notificationsAllowed = notificationsAllowed.value,
                     online = online.value,
                     openChatId = openChatId.value,
                     onOpenChatConsumed = { openChatId.value = null },
                     onActiveChatChanged = ::onActiveChatChanged,
                     onOpenNotificationSettings = ::openNotificationSettings,
+                    onSetNotificationPrefs = engineClient::setNotificationPrefs,
+                    onRequestProfile = engineClient::requestProfile,
+                    onUpdateProfileName = { engineClient.updateProfileName(it) },
+                    onUpdateProfileAbout = { about, emoji ->
+                        engineClient.updateProfileAbout(about, emoji)
+                    },
+                    onPickProfilePhoto = { profilePhotoPicker.launch("image/*") },
+                    onDeleteProfilePhoto = { engineClient.deleteProfilePhoto() },
+                    onSelectTheme = { selectTheme(applicationContext, it) },
+                    onLogout = { engineClient.logout() },
                     onStartEngine = ::startEngine,
                     onStopEngine = ::stopEngine,
                     onSyncNow = ::syncNow,
@@ -131,6 +181,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        profilePhotoHandler.removeCallbacks(profilePhotoSendRunnable)
         try {
             connectivityManager.unregisterNetworkCallback(networkCallback)
         } catch (_: IllegalArgumentException) {
@@ -176,6 +227,40 @@ class MainActivity : ComponentActivity() {
 
     private fun openRawWeb() {
         startActivity(Intent(this, RawWebActivity::class.java))
+    }
+
+    private fun handleProfilePhotoResult(uri: Uri?) {
+        if (uri == null) return
+        try {
+            val dir = File(cacheDir, "profile_photo").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val mime = contentResolver.getType(uri).orEmpty()
+            val extension = when {
+                mime.contains("png") -> "png"
+                mime.contains("webp") -> "webp"
+                mime.contains("gif") -> "gif"
+                else -> "jpg"
+            }
+            val file = File(dir, "avatar_${System.currentTimeMillis()}.$extension")
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to read photo")
+            input.use { source ->
+                file.outputStream().use { target -> source.copyTo(target) }
+            }
+            if (file.length() <= 0L) {
+                throw IllegalStateException("Selected photo is empty")
+            }
+            pendingProfilePhotoPath = file.absolutePath
+            profilePhotoAttempts = 0
+            profilePhotoHandler.removeCallbacks(profilePhotoSendRunnable)
+            profilePhotoSendRunnable.run()
+        } catch (t: Throwable) {
+            Toast.makeText(
+                this,
+                t.message ?: "Unable to use that photo",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun startEngine() {
