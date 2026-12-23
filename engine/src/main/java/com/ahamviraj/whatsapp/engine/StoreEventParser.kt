@@ -74,6 +74,23 @@ internal object StoreEventParser {
         val error: String
     )
 
+    data class ChatActionResultEvent(
+        val chatId: String,
+        val action: String,
+        val ok: Boolean,
+        val error: String,
+        val requestId: String,
+        val removedChatIds: List<String>
+    )
+
+    data class ChatDetailEvent(
+        val chatId: String,
+        val requestId: String,
+        val ok: Boolean,
+        val error: String,
+        val data: String
+    )
+
     fun parseSendResult(obj: JSONObject): SendResultEvent = SendResultEvent(
         chatId = obj.optString("chatId"),
         ok = obj.optBoolean("ok"),
@@ -161,6 +178,37 @@ internal object StoreEventParser {
         ok = obj.optBoolean("ok"),
         error = obj.optString("error")
     )
+
+    fun parseChatActionResult(obj: JSONObject): ChatActionResultEvent {
+        val removed = buildList {
+            val array = obj.optJSONArray("removedChatIds")
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val id = array.optString(i).trim()
+                    if (id.isNotEmpty()) add(id)
+                }
+            }
+        }
+        return ChatActionResultEvent(
+            chatId = obj.optString("chatId"),
+            action = obj.optString("action"),
+            ok = obj.optBoolean("ok"),
+            error = obj.optString("error"),
+            requestId = obj.optString("requestId"),
+            removedChatIds = removed.distinct()
+        )
+    }
+
+    fun parseChatDetailEvent(obj: JSONObject): ChatDetailEvent {
+        val data = obj.optJSONObject("data")
+        return ChatDetailEvent(
+            chatId = obj.optString("chatId"),
+            requestId = obj.optString("requestId"),
+            ok = obj.optBoolean("ok", data != null),
+            error = obj.optString("error"),
+            data = data?.toString().orEmpty()
+        )
+    }
 
     fun parseChats(array: JSONArray?, now: Long = System.currentTimeMillis()): List<ChatEntity> {
         if (array == null) return emptyList()

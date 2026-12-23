@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.CallMade
 import androidx.compose.material.icons.automirrored.rounded.CallMissed
 import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -145,8 +146,9 @@ private fun CallCard(
     }.joinToString(" · ")
     val meta = if (details.isNotBlank()) "$directionLabel · $details" else directionLabel
     val accent = if (missed) Coral else Green
+    val callable = !call.isGroup && callAvailable && call.chatId.isNotBlank()
     Surface(
-        onClick = onOpenChat,
+        onClick = if (callable) onStartCall else onOpenChat,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = Card,
@@ -211,11 +213,11 @@ private fun CallCard(
                     )
                 }
             }
-            if (!call.isGroup && callAvailable && call.chatId.isNotBlank()) {
+            if (callable) {
                 IconTile(
-                    imageVector = Icons.Rounded.Call,
-                    contentDescription = "Call $name",
-                    onClick = onStartCall,
+                    imageVector = Icons.Rounded.ChatBubble,
+                    contentDescription = "Open chat with $name",
+                    onClick = onOpenChat,
                     container = Mint,
                     tint = Green,
                     size = 36.dp,

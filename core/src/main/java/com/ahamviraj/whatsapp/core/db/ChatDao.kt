@@ -45,6 +45,9 @@ interface ChatDao {
     @Upsert
     suspend fun upsert(chat: ChatEntity)
 
+    @Query("DELETE FROM chats WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("DELETE FROM chats")
     suspend fun clear()
 }

@@ -208,6 +208,23 @@ internal class WebViewEngine(
     /** Unlinks this device through WhatsApp Web's own logout flow. */
     fun logout(): Boolean = callJs("window.__WAVI_LOGOUT__")
 
+    /** Reads fresh contact/group/community/channel metadata from the page store. */
+    fun requestChatDetail(chatId: String, requestId: String = ""): Boolean =
+        callJs(
+            "window.__WAVI_CHAT_DETAIL__",
+            JSONObject.quote(chatId),
+            JSONObject.quote(requestId)
+        )
+
+    /** Runs a delete/exit action through WhatsApp Web's own action modules. */
+    fun chatAction(action: String, chatId: String, requestId: String = ""): Boolean =
+        callJs(
+            "window.__WAVI_CHAT_ACTION__",
+            JSONObject.quote(action),
+            JSONObject.quote(chatId),
+            JSONObject.quote(requestId)
+        )
+
     /**
      * Wipes the linked session from this WebView and reloads WhatsApp Web so the
      * login QR can be shown again.

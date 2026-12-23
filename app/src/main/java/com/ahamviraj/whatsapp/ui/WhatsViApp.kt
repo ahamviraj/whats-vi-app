@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.db.StatusEntity
+import com.ahamviraj.whatsapp.core.ipc.ChatActionResult
+import com.ahamviraj.whatsapp.core.ipc.ChatDetail
+import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
 import com.ahamviraj.whatsapp.core.ipc.LogoutResult
 import com.ahamviraj.whatsapp.core.ipc.MediaResult
@@ -97,6 +103,10 @@ fun WhatsViApp(
     messageActionResults: SharedFlow<MessageActionResult>,
     profileUpdateResults: SharedFlow<ProfileUpdateResult>,
     logoutResults: SharedFlow<LogoutResult>,
+    chatDetails: SharedFlow<ChatDetail>,
+    chatActionResults: SharedFlow<ChatActionResult>,
+    onRequestChatDetail: (String) -> Boolean,
+    onChatAction: (String, String) -> Boolean,
     theme: WaviTheme,
     notificationsAllowed: Boolean,
     online: Boolean,
@@ -135,6 +145,16 @@ fun WhatsViApp(
 ) {
     var selectedChatId by rememberSaveable { mutableStateOf<String?>(null) }
     var profileChatId by rememberSaveable { mutableStateOf<String?>(null) }
+    var chatDetail by remember { mutableStateOf<ChatDetail?>(null) }
+    var chatDetailLoading by remember { mutableStateOf(false) }
+    var chatDetailError by remember { mutableStateOf("") }
+    var chatDetailRequestNonce by remember { mutableStateOf(0) }
+    var profileActionInProgress by remember { mutableStateOf<String?>(null) }
+    var profileActionChatId by remember { mutableStateOf<String?>(null) }
+    var profileActionError by remember { mutableStateOf("") }
+    var pendingDeleteChatId by remember { mutableStateOf<String?>(null) }
+    var deleteActionInProgress by remember { mutableStateOf(false) }
+    var deleteActionError by remember { mutableStateOf("") }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -256,6 +276,107 @@ fun WhatsViApp(
         }
     }
 
+    val currentProfileId by rememberUpdatedState(profileChatId)
+    LaunchedEffect(profileChatId, chatDetailRequestNonce) {
+        val id = profileChatId
+        if (id == null) {
+            chatDetail = null
+            chatDetailLoading = false
+            chatDetailError = ""
+            profileActionInProgress = null
+            profileActionChatId = null
+            profileActionError = ""
+            return@LaunchedEffect
+        }
+        if (chatDetail?.chatId != id) {
+            chatDetail = null
+        }
+        chatDetailLoading = true
+        chatDetailError = ""
+        profileActionInProgress = null
+        profileActionChatId = null
+        profileActionError = ""
+        val accepted = onRequestChatDetail(id)
+        if (!accepted) {
+            chatDetailLoading = false
+            chatDetailError = "Engine unavailable"
+            return@LaunchedEffect
+        }
+        delay(DETAIL_REQUEST_TIMEOUT_MS)
+        if (profileChatId == id && chatDetailLoading) {
+            chatDetailLoading = false
+            if (chatDetailError.isBlank()) {
+                chatDetailError = "Could not load latest details"
+            }
+        }
+    }
+    LaunchedEffect(chatDetails) {
+        chatDetails.collect { detail ->
+            if (detail.chatId == currentProfileId) {
+                if (detail.ok) {
+                    chatDetail = detail
+                    chatDetailLoading = false
+                    chatDetailError = ""
+                } else {
+                    chatDetailLoading = false
+                    chatDetailError = detail.error.ifBlank { "Could not load details" }
+                }
+            }
+        }
+    }
+    LaunchedEffect(chatActionResults) {
+        chatActionResults.collect { result ->
+            val fromProfile = result.chatId == profileActionChatId ||
+                result.chatId == currentProfileId
+            val fromDeleteDialog = result.chatId == pendingDeleteChatId
+            if (result.ok) {
+                Toast.makeText(
+                    context,
+                    actionSuccessMessage(result.action),
+                    Toast.LENGTH_SHORT
+                ).show()
+                if (isDeleteAction(result.action)) {
+                    if (profileChatId == result.chatId) profileChatId = null
+                    if (profileActionChatId == result.chatId) {
+                        profileActionInProgress = null
+                        profileActionChatId = null
+                        profileActionError = ""
+                    }
+                    if (selectedChatId == result.chatId) selectedChatId = null
+                    if (pendingDeleteChatId == result.chatId) {
+                        pendingDeleteChatId = null
+                        deleteActionInProgress = false
+                        deleteActionError = ""
+                    }
+                } else {
+                    if (fromProfile) {
+                        profileActionInProgress = null
+                        profileActionChatId = null
+                        profileActionError = ""
+                        chatDetailRequestNonce++
+                    }
+                    if (fromDeleteDialog) {
+                        deleteActionInProgress = false
+                        deleteActionError = ""
+                        pendingDeleteChatId = null
+                    }
+                }
+            } else {
+                val message = result.error.ifBlank { "Action failed" }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                if (fromProfile) {
+                    profileActionInProgress = null
+                    profileActionChatId = null
+                    profileActionError = message
+                }
+                if (fromDeleteDialog) {
+                    deleteActionInProgress = false
+                    deleteActionError = message
+                }
+            }
+        }
+    }
+
     val showBottomBar = !showDiagnostics &&
         qrText == null &&
         selectedChat == null &&
@@ -357,11 +478,23 @@ fun WhatsViApp(
                     )
                     MainTab.COMMUNITY -> CommunityTabScreen(
                         groups = chats.filter { it.isGroup },
-                        onOpenChat = { selectedChatId = it }
+                        onOpenChat = { selectedChatId = it },
+                        onOpenProfile = { profileChatId = it.id },
+                        onDelete = {
+                            pendingDeleteChatId = it.id
+                            deleteActionInProgress = false
+                            deleteActionError = ""
+                        }
                     )
                     MainTab.CHANNELS -> ChannelsTabScreen(
                         channels = chats.filter { it.isChannel },
-                        onOpenChat = { selectedChatId = it }
+                        onOpenChat = { selectedChatId = it },
+                        onOpenProfile = { profileChatId = it.id },
+                        onDelete = {
+                            pendingDeleteChatId = it.id
+                            deleteActionInProgress = false
+                            deleteActionError = ""
+                        }
                     )
                     MainTab.CHATS -> {
                         if (searchOpen) {
@@ -393,6 +526,11 @@ fun WhatsViApp(
                                 onOpenSearch = { searchOpen = true },
                                 onOpenChat = { selectedChatId = it },
                                 onOpenProfile = { profileChatId = it.id },
+                                onDeleteChat = {
+                                    pendingDeleteChatId = it.id
+                                    deleteActionInProgress = false
+                                    deleteActionError = ""
+                                },
                                 onOpenDiagnostics = { showDiagnostics = true },
                                 onDownloadMedia = onDownloadMedia,
                                 onSendText = onSendText,
@@ -424,17 +562,97 @@ fun WhatsViApp(
         if (profileChat != null) {
             ContactProfileDialog(
                 chat = profileChat,
+                detail = chatDetail?.takeIf { it.chatId == profileChat.id },
+                loading = chatDetailLoading,
+                error = chatDetailError,
+                actionInProgress = profileActionInProgress,
+                actionError = profileActionError,
+                onRetry = { chatDetailRequestNonce++ },
                 onDismiss = { profileChatId = null },
                 onOpenChat = {
                     profileChatId = null
                     selectedChatId = profileChat.id
                     searchOpen = false
                     searchQuery = ""
+                },
+                onAction = { action ->
+                    if (onChatAction(profileChat.id, action)) {
+                        profileActionInProgress = action
+                        profileActionChatId = profileChat.id
+                        profileActionError = ""
+                    } else {
+                        profileActionError = "Engine unavailable"
+                    }
+                }
+            )
+        }
+        val pendingDelete = pendingDeleteChatId?.let { id ->
+            chats.firstOrNull { it.id == id }
+        }
+        if (pendingDelete != null && profileChat == null) {
+            AlertDialog(
+                onDismissRequest = {
+                    if (!deleteActionInProgress) pendingDeleteChatId = null
+                },
+                containerColor = Paper,
+                titleContentColor = Ink,
+                textContentColor = Muted,
+                title = {
+                    Text(
+                        text = deleteConfirmationTitle(pendingDelete),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = deleteConfirmationMessage(pendingDelete),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (deleteActionError.isNotBlank()) {
+                            Text(
+                                text = deleteActionError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Coral
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !deleteActionInProgress,
+                        onClick = {
+                            val action = chatActionFor(pendingDelete)
+                            if (onChatAction(pendingDelete.id, action)) {
+                                deleteActionInProgress = true
+                                deleteActionError = ""
+                            } else {
+                                deleteActionError = "Engine unavailable"
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = if (deleteActionInProgress) "Deleting..." else "Delete",
+                            color = Coral,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !deleteActionInProgress,
+                        onClick = { pendingDeleteChatId = null }
+                    ) {
+                        Text(text = "Cancel", color = Muted)
+                    }
                 }
             )
         }
     }
 }
+
+private const val DETAIL_REQUEST_TIMEOUT_MS = 12_000L
 
 @Composable
 private fun AppBottomBar(
@@ -584,6 +802,7 @@ private fun ChatListScreen(
     onOpenSearch: () -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (ChatEntity) -> Unit,
+    onDeleteChat: (ChatEntity) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onDownloadMedia: (String, String) -> String?,
     onSendText: (String, String, String?) -> String?,
@@ -753,7 +972,8 @@ private fun ChatListScreen(
                         chat = chat,
                         pinned = true,
                         onClick = { onOpenChat(chat.id) },
-                        onAvatarClick = { onOpenProfile(chat) }
+                        onAvatarClick = { onOpenProfile(chat) },
+                        onDeleteClick = { onDeleteChat(chat) }
                     )
                 }
             }
@@ -772,7 +992,8 @@ private fun ChatListScreen(
                         chat = chat,
                         pinned = false,
                         onClick = { onOpenChat(chat.id) },
-                        onAvatarClick = { onOpenProfile(chat) }
+                        onAvatarClick = { onOpenProfile(chat) },
+                        onDeleteClick = { onDeleteChat(chat) }
                     )
                 }
             }
@@ -802,7 +1023,8 @@ internal fun ChatRowCard(
     chat: ChatEntity,
     pinned: Boolean,
     onClick: () -> Unit,
-    onAvatarClick: (() -> Unit)? = null
+    onAvatarClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null
 ) {
     val previewBody = chatPreviewText(chat.lastMessageText)
     val preview = when {
@@ -906,6 +1128,18 @@ internal fun ChatRowCard(
                         }
                     }
                 }
+            }
+            if (onDeleteClick != null) {
+                IconTile(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete chat with ${chat.name.ifBlank { chat.id }}",
+                    onClick = onDeleteClick,
+                    container = Color(0xFFFFE3DF),
+                    tint = Coral,
+                    size = 32.dp,
+                    corner = 11.dp,
+                    iconSize = 15.dp
+                )
             }
         }
     }

@@ -28,6 +28,8 @@ import com.ahamviraj.whatsapp.core.WaviConstants
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.WaviDatabase
 import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
+import com.ahamviraj.whatsapp.core.ipc.ChatDetail
+import com.ahamviraj.whatsapp.core.ipc.ChatDetailCodec
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.UserProfile
 import kotlinx.coroutines.CoroutineScope
@@ -442,6 +444,55 @@ class EngineService : Service() {
                         )
                     }
                 }
+                EngineIpc.MSG_CHAT_DETAIL_REQUEST -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    when {
+                        chatId.isBlank() -> broadcastChatDetail(
+                            ChatDetail(
+                                chatId = chatId,
+                                requestId = requestId,
+                                ok = false,
+                                error = "invalid chat"
+                            )
+                        )
+                        !storeReady -> broadcastChatDetail(
+                            ChatDetail(
+                                chatId = chatId,
+                                requestId = requestId,
+                                ok = false,
+                                error = "engine not ready"
+                            )
+                        )
+                        !engine.requestChatDetail(chatId, requestId) -> broadcastChatDetail(
+                            ChatDetail(
+                                chatId = chatId,
+                                requestId = requestId,
+                                ok = false,
+                                error = "engine unavailable"
+                            )
+                        )
+                    }
+                }
+                EngineIpc.MSG_CHAT_ACTION -> {
+                    val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
+                    val action = msg.data.getString(EngineIpc.KEY_ACTION).orEmpty()
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    when {
+                        chatId.isBlank() || !EngineIpc.isChatAction(action) ->
+                            broadcastChatActionResult(
+                                chatId, action, false, "invalid action", requestId
+                            )
+                        !storeReady ->
+                            broadcastChatActionResult(
+                                chatId, action, false, "engine not ready", requestId
+                            )
+                        !engine.chatAction(action, chatId, requestId) ->
+                            broadcastChatActionResult(
+                                chatId, action, false, "engine unavailable", requestId
+                            )
+                    }
+                }
                 EngineIpc.MSG_SET_UI_STATE -> {
                     appVisible = msg.data.getBoolean(EngineIpc.KEY_APP_VISIBLE, appVisible)
                     activeChatId = if (appVisible) {
@@ -722,6 +773,55 @@ class EngineService : Service() {
                                 if (result.ok) "" else " error=${result.error}"
                         )
                         finishLogout(result.ok, result.error)
+                    }
+                    "chat-detail" -> {
+                        val event = StoreEventParser.parseChatDetailEvent(obj)
+                        val detail = if (event.ok) {
+                            ChatDetailCodec.fromJson(event.data)?.copy(
+                                chatId = event.chatId,
+                                requestId = event.requestId,
+                                ok = true
+                            )
+                        } else {
+                            null
+                        } ?: ChatDetail(
+                            chatId = event.chatId,
+                            requestId = event.requestId,
+                            ok = false,
+                            error = event.error.ifBlank { "detail unavailable" }
+                        )
+                        broadcastChatDetail(detail)
+                    }
+                    "chat-action-result" -> {
+                        val result = StoreEventParser.parseChatActionResult(obj)
+                        Log.i(
+                            TAG,
+                            "Chat action action=${result.action} chat=${result.chatId} " +
+                                "ok=${result.ok}" +
+                                if (result.ok) "" else " error=${result.error}"
+                        )
+                        if (result.ok && result.removedChatIds.isNotEmpty()) {
+                            val removed = result.removedChatIds.distinct()
+                            for (id in removed) {
+                                db.chatDao().deleteById(id)
+                                db.messageDao().deleteForChat(id)
+                                db.callDao().deleteForChat(id)
+                                cancelMessageNotification(id)
+                            }
+                            if (activeChatId != null && activeChatId in removed) {
+                                activeChatId = null
+                            }
+                            WaviContentProvider.notifyChats(applicationContext)
+                            WaviContentProvider.notifyCalls(applicationContext)
+                            publishStats()
+                        }
+                        broadcastChatActionResult(
+                            result.chatId,
+                            result.action,
+                            result.ok,
+                            result.error,
+                            result.requestId
+                        )
                     }
                     "send-result" -> {
                         val result = StoreEventParser.parseSendResult(obj)
@@ -1019,6 +1119,51 @@ class EngineService : Service() {
             } catch (e: RemoteException) {
                 clients.remove(client)
                 Log.w(TAG, "Dropping logout-result client: ${e.message}")
+            }
+        }
+    }
+
+    private fun broadcastChatDetail(detail: ChatDetail) {
+        val payload = ChatDetailCodec.toJson(detail)
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_CHAT_DETAIL)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_CHAT_ID, detail.chatId)
+                putString(EngineIpc.KEY_REQUEST_ID, detail.requestId)
+                putBoolean(EngineIpc.KEY_OK, detail.ok)
+                putString(EngineIpc.KEY_ERROR, detail.error)
+                putString(EngineIpc.KEY_CHAT_DETAIL, payload)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping chat-detail client: ${e.message}")
+            }
+        }
+    }
+
+    private fun broadcastChatActionResult(
+        chatId: String,
+        action: String,
+        ok: Boolean,
+        error: String,
+        requestId: String
+    ) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_CHAT_ACTION_RESULT)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_CHAT_ID, chatId)
+                putString(EngineIpc.KEY_ACTION, action)
+                putBoolean(EngineIpc.KEY_OK, ok)
+                putString(EngineIpc.KEY_ERROR, error)
+                putString(EngineIpc.KEY_REQUEST_ID, requestId)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping chat-action client: ${e.message}")
             }
         }
     }

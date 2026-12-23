@@ -379,6 +379,94 @@ class StoreEventParserTest {
     }
 
     @Test
+    fun parseChatDetailEvent_readsDataAndErrorStates() {
+        val ok = StoreEventParser.parseChatDetailEvent(
+            JSONObject(
+                """
+                {
+                  "type": "chat-detail",
+                  "chatId": "g1@g.us",
+                  "requestId": "req-detail",
+                  "ok": true,
+                  "error": "",
+                  "data": {"chatId": "g1@g.us", "kind": "group", "name": "Team"}
+                }
+                """.trimIndent()
+            )
+        )
+        assertTrue(ok.ok)
+        assertEquals("g1@g.us", ok.chatId)
+        assertEquals("req-detail", ok.requestId)
+        assertEquals("", ok.error)
+        assertTrue(ok.data.contains("\"name\":\"Team\""))
+
+        val failed = StoreEventParser.parseChatDetailEvent(
+            JSONObject(
+                """
+                {
+                  "type": "chat-detail",
+                  "chatId": "c1@c.us",
+                  "requestId": "req-2",
+                  "ok": false,
+                  "error": "chat not found"
+                }
+                """.trimIndent()
+            )
+        )
+        assertFalse(failed.ok)
+        assertEquals("chat not found", failed.error)
+        assertEquals("", failed.data)
+
+        val implicit = StoreEventParser.parseChatDetailEvent(
+            JSONObject(
+                """{"chatId":"c2@c.us","data":{"name":"Ada"}}"""
+            )
+        )
+        assertTrue(implicit.ok)
+        assertEquals("", implicit.requestId)
+    }
+
+    @Test
+    fun parseChatActionResult_preservesRemovedIdsAndFailureDetails() {
+        val ok = StoreEventParser.parseChatActionResult(
+            JSONObject(
+                """
+                {
+                  "type": "chat-action-result",
+                  "chatId": "g1@g.us",
+                  "action": "delete_group",
+                  "ok": true,
+                  "error": "",
+                  "requestId": "req-9",
+                  "removedChatIds": ["g1@g.us", "", "g2@g.us", "g1@g.us"]
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("g1@g.us", ok.chatId)
+        assertEquals("delete_group", ok.action)
+        assertTrue(ok.ok)
+        assertEquals("req-9", ok.requestId)
+        assertEquals(listOf("g1@g.us", "g2@g.us"), ok.removedChatIds)
+
+        val failed = StoreEventParser.parseChatActionResult(
+            JSONObject(
+                """
+                {
+                  "chatId": "c1@c.us",
+                  "action": "delete_chat",
+                  "ok": false,
+                  "error": "could not delete chat"
+                }
+                """.trimIndent()
+            )
+        )
+        assertFalse(failed.ok)
+        assertEquals("could not delete chat", failed.error)
+        assertTrue(failed.removedChatIds.isEmpty())
+    }
+
+    @Test
     fun parseError_truncatesAndSafeFileName_sanitizes() {
         val longError = "x".repeat(250)
         assertEquals(

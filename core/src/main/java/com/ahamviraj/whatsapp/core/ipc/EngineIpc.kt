@@ -39,6 +39,10 @@ object EngineIpc {
     const val MSG_SET_NOTIFICATION_PREFS = 28
     const val MSG_LOGOUT = 29
     const val MSG_LOGOUT_RESULT = 30
+    const val MSG_CHAT_DETAIL_REQUEST = 31
+    const val MSG_CHAT_ACTION = 32
+    const val MSG_CHAT_DETAIL = 33
+    const val MSG_CHAT_ACTION_RESULT = 34
 
     const val KEY_STATE = "state"
     const val KEY_QR = "qr"
@@ -69,6 +73,7 @@ object EngineIpc {
     const val KEY_TARGET_CHAT_ID = "targetChatId"
     const val KEY_QUOTED_MESSAGE_ID = "quotedMessageId"
     const val KEY_REQUEST_ID = "requestId"
+    const val KEY_CHAT_DETAIL = "chatDetail"
 
     const val KEY_CALL_PHASE = "callPhase"
     const val KEY_CALL_AVAILABLE = "callAvailable"
@@ -97,6 +102,23 @@ object EngineIpc {
     const val PROFILE_FIELD_ABOUT = "about"
     const val PROFILE_FIELD_PHOTO = "photo"
     const val PROFILE_FIELD_DELETE_PHOTO = "delete_photo"
+
+    const val CHAT_ACTION_DELETE_CHAT = "delete_chat"
+    const val CHAT_ACTION_DELETE_CONTACT = "delete_contact"
+    const val CHAT_ACTION_EXIT_GROUP = "exit_group"
+    const val CHAT_ACTION_DELETE_GROUP = "delete_group"
+    const val CHAT_ACTION_EXIT_COMMUNITY = "exit_community"
+    const val CHAT_ACTION_DELETE_COMMUNITY = "delete_community"
+
+    fun isChatAction(action: String): Boolean = when (action) {
+        CHAT_ACTION_DELETE_CHAT,
+        CHAT_ACTION_DELETE_CONTACT,
+        CHAT_ACTION_EXIT_GROUP,
+        CHAT_ACTION_DELETE_GROUP,
+        CHAT_ACTION_EXIT_COMMUNITY,
+        CHAT_ACTION_DELETE_COMMUNITY -> true
+        else -> false
+    }
 }
 
 /**
@@ -194,6 +216,78 @@ data class ProfileUpdateResult(
 data class LogoutResult(
     val ok: Boolean = false,
     val error: String = ""
+)
+
+/** One member of a group or community returned by the detailed profile view. */
+data class ChatDetailParticipant(
+    val id: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val isAdmin: Boolean = false,
+    val isSuperAdmin: Boolean = false,
+    val isMe: Boolean = false
+)
+
+/** One linked subgroup of a community returned by the detailed profile view. */
+data class ChatDetailSubgroup(
+    val id: String = "",
+    val name: String = "",
+    val memberCount: Int = 0,
+    val avatarUrl: String = ""
+)
+
+/**
+ * Fresh metadata for a contact, group, community, or channel, read directly
+ * from the WhatsApp Web store when the detailed view opens.
+ */
+data class ChatDetail(
+    val chatId: String = "",
+    val requestId: String = "",
+    val ok: Boolean = false,
+    val error: String = "",
+    val kind: String = "contact",
+    val name: String = "",
+    val avatarUrl: String = "",
+    val avatarFullUrl: String = "",
+    val phone: String = "",
+    val username: String = "",
+    val about: String = "",
+    val isBusiness: Boolean = false,
+    val isEnterprise: Boolean = false,
+    val isBlocked: Boolean = false,
+    val isMyContact: Boolean = false,
+    val description: String = "",
+    val owner: String = "",
+    val createdAt: Long = 0L,
+    val memberCount: Int = 0,
+    val adminCount: Int = 0,
+    val participants: List<ChatDetailParticipant> = emptyList(),
+    val isAdmin: Boolean = false,
+    val isSuperAdmin: Boolean = false,
+    val isMember: Boolean = true,
+    val isReadOnly: Boolean = false,
+    val isAnnounce: Boolean = false,
+    val isRestrict: Boolean = false,
+    val ephemeralSeconds: Int = 0,
+    val membershipApproval: Boolean = false,
+    val parentCommunityId: String = "",
+    val parentCommunityName: String = "",
+    val isParentGroup: Boolean = false,
+    val subgroups: List<ChatDetailSubgroup> = emptyList(),
+    val subgroupCount: Int = 0,
+    val isTerminated: Boolean = false,
+    val isSuspended: Boolean = false,
+    val followers: Int = 0,
+    val isVerified: Boolean = false
+)
+
+/** Outcome of a chat/contact/group/community delete or exit action. */
+data class ChatActionResult(
+    val chatId: String = "",
+    val action: String = "",
+    val ok: Boolean = false,
+    val error: String = "",
+    val requestId: String = ""
 )
 
 /**

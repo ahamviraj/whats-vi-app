@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +54,9 @@ import com.ahamviraj.whatsapp.ui.theme.Paper
 @Composable
 internal fun CommunityTabScreen(
     groups: List<ChatEntity>,
-    onOpenChat: (String) -> Unit
+    onOpenChat: (String) -> Unit,
+    onOpenProfile: (ChatEntity) -> Unit,
+    onDelete: (ChatEntity) -> Unit
 ) {
     val sorted = remember(groups) {
         groups.sortedWith(
@@ -102,7 +106,9 @@ internal fun CommunityTabScreen(
                 items(sorted, key = { it.id }) { group ->
                     CommunityCard(
                         group = group,
-                        onClick = { onOpenChat(group.id) }
+                        onClick = { onOpenChat(group.id) },
+                        onOpenProfile = { onOpenProfile(group) },
+                        onDelete = { onDelete(group) }
                     )
                 }
             }
@@ -113,7 +119,9 @@ internal fun CommunityTabScreen(
 @Composable
 private fun CommunityCard(
     group: ChatEntity,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val name = group.name.ifBlank { group.id }
     val preview = remember(group.lastMessageText) {
@@ -187,6 +195,28 @@ private fun CommunityCard(
                     UnreadBadge(count = group.unreadCount)
                 }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconTile(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = "View details for $name",
+                    onClick = onOpenProfile,
+                    container = Mint,
+                    tint = Green,
+                    size = 32.dp,
+                    corner = 11.dp,
+                    iconSize = 15.dp
+                )
+                IconTile(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete $name",
+                    onClick = onDelete,
+                    container = Color(0xFFFFE3DF),
+                    tint = Coral,
+                    size = 32.dp,
+                    corner = 11.dp,
+                    iconSize = 15.dp
+                )
+            }
         }
     }
 }
@@ -194,7 +224,9 @@ private fun CommunityCard(
 @Composable
 internal fun ChannelsTabScreen(
     channels: List<ChatEntity>,
-    onOpenChat: (String) -> Unit
+    onOpenChat: (String) -> Unit,
+    onOpenProfile: (ChatEntity) -> Unit,
+    onDelete: (ChatEntity) -> Unit
 ) {
     val sorted = remember(channels) {
         channels.sortedWith(
@@ -244,7 +276,9 @@ internal fun ChannelsTabScreen(
                 items(sorted, key = { it.id }) { channel ->
                     ChannelCard(
                         channel = channel,
-                        onClick = { onOpenChat(channel.id) }
+                        onClick = { onOpenChat(channel.id) },
+                        onOpenProfile = { onOpenProfile(channel) },
+                        onDelete = { onDelete(channel) }
                     )
                 }
             }
@@ -255,7 +289,9 @@ internal fun ChannelsTabScreen(
 @Composable
 private fun ChannelCard(
     channel: ChatEntity,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val name = channel.name.ifBlank { channel.id }
     val preview = remember(channel.lastMessageText) {
@@ -338,6 +374,28 @@ private fun ChannelCard(
                     Spacer(Modifier.weight(1f))
                     UnreadBadge(count = channel.unreadCount)
                 }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconTile(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = "View details for $name",
+                    onClick = onOpenProfile,
+                    container = Mint,
+                    tint = Green,
+                    size = 32.dp,
+                    corner = 11.dp,
+                    iconSize = 15.dp
+                )
+                IconTile(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete $name",
+                    onClick = onDelete,
+                    container = Color(0xFFFFE3DF),
+                    tint = Coral,
+                    size = 32.dp,
+                    corner = 11.dp,
+                    iconSize = 15.dp
+                )
             }
         }
     }

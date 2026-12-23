@@ -14,6 +14,9 @@ import android.os.RemoteException
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
+import com.ahamviraj.whatsapp.core.ipc.ChatActionResult
+import com.ahamviraj.whatsapp.core.ipc.ChatDetail
+import com.ahamviraj.whatsapp.core.ipc.ChatDetailCodec
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.core.ipc.EngineUiState
 import com.ahamviraj.whatsapp.core.ipc.LogoutResult
@@ -62,6 +65,14 @@ class EngineClient(context: Context) {
 
     private val _logoutResults = MutableSharedFlow<LogoutResult>(extraBufferCapacity = 4)
     val logoutResults: SharedFlow<LogoutResult> = _logoutResults.asSharedFlow()
+
+    private val _chatDetails = MutableSharedFlow<ChatDetail>(extraBufferCapacity = 16)
+    val chatDetails: SharedFlow<ChatDetail> = _chatDetails.asSharedFlow()
+
+    private val _chatActionResults =
+        MutableSharedFlow<ChatActionResult>(extraBufferCapacity = 8)
+    val chatActionResults: SharedFlow<ChatActionResult> =
+        _chatActionResults.asSharedFlow()
 
     private var serviceMessenger: Messenger? = null
     private var bound = false
@@ -188,6 +199,30 @@ class EngineClient(context: Context) {
                         LogoutResult(
                             ok = data.getBoolean(EngineIpc.KEY_OK),
                             error = data.getString(EngineIpc.KEY_ERROR).orEmpty()
+                        )
+                    )
+                }
+                EngineIpc.MSG_CHAT_DETAIL -> {
+                    val data = msg.data
+                    val raw = data.getString(EngineIpc.KEY_CHAT_DETAIL).orEmpty()
+                    val parsed = ChatDetailCodec.fromJson(raw)
+                    val detail = parsed ?: ChatDetail(
+                        chatId = data.getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
+                        requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty(),
+                        ok = data.getBoolean(EngineIpc.KEY_OK),
+                        error = data.getString(EngineIpc.KEY_ERROR).orEmpty()
+                    )
+                    _chatDetails.tryEmit(detail)
+                }
+                EngineIpc.MSG_CHAT_ACTION_RESULT -> {
+                    val data = msg.data
+                    _chatActionResults.tryEmit(
+                        ChatActionResult(
+                            chatId = data.getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
+                            action = data.getString(EngineIpc.KEY_ACTION).orEmpty(),
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
+                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
                         )
                     )
                 }
@@ -490,6 +525,41 @@ class EngineClient(context: Context) {
         } catch (e: RemoteException) {
             Log.w(TAG, "Logout failed", e)
             false
+        }
+    }
+
+    fun requestChatDetail(chatId: String): String? {
+        val messenger = serviceMessenger ?: return null
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_CHAT_DETAIL_REQUEST)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            requestId
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Chat detail request failed", e)
+            null
+        }
+    }
+
+    fun chatAction(chatId: String, action: String): String? {
+        val messenger = serviceMessenger ?: return null
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_CHAT_ACTION)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_ACTION, action)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            requestId
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Chat action $action failed", e)
+            null
         }
     }
 

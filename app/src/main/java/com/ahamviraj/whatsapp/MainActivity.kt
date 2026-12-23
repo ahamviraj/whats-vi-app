@@ -122,6 +122,14 @@ class MainActivity : ComponentActivity() {
                     messageActionResults = engineClient.messageActionResults,
                     profileUpdateResults = engineClient.profileUpdateResults,
                     logoutResults = engineClient.logoutResults,
+                    chatDetails = engineClient.chatDetails,
+                    chatActionResults = engineClient.chatActionResults,
+                    onRequestChatDetail = { chatId ->
+                        engineClient.requestChatDetail(chatId) != null
+                    },
+                    onChatAction = { chatId, action ->
+                        engineClient.chatAction(chatId, action) != null
+                    },
                     theme = theme,
                     notificationsAllowed = notificationsAllowed.value,
                     online = online.value,

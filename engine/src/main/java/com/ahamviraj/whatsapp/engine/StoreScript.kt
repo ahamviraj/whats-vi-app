@@ -2588,6 +2588,692 @@ internal object StoreScript {
             }
           }
 
+          function safeNumber(value, fallback) {
+            var n = Number(value);
+            return isFinite(n) ? n : (fallback || 0);
+          }
+
+          function modelList(coll) {
+            if (!coll) { return []; }
+            try {
+              if (typeof coll.getModelsArray === 'function') {
+                return coll.getModelsArray() || [];
+              }
+              if (Object.prototype.toString.call(coll) === '[object Array]') {
+                return coll;
+              }
+              if (typeof coll.length === 'number') {
+                var out = [];
+                for (var i = 0; i < coll.length; i++) { out.push(coll[i]); }
+                return out;
+              }
+            } catch (e) {}
+            return [];
+          }
+
+          function groupMetadataOf(chat) {
+            if (!chat) { return null; }
+            try { return chat.groupMetadata || chat.__x_groupMetadata || null; } catch (e) {}
+            return null;
+          }
+
+          function detailKindOf(chat) {
+            var id = str(chat && chat.id);
+            if (id.slice(-11) === '@newsletter') { return 'channel'; }
+            var gm = groupMetadataOf(chat);
+            if (gm && (gm.__x_isParentGroup || gm.isParentGroup)) { return 'community'; }
+            if (id.slice(-5) === '@g.us' || gm) { return 'group'; }
+            return 'contact';
+          }
+
+          function normalizedPhone(value) {
+            var raw = str(value);
+            if (!raw) { return ''; }
+            var fromJid = phoneFromJid(raw);
+            if (fromJid) { return fromJid; }
+            var digits = raw.replace(/\D/g, '');
+            return digits ? ('+' + digits) : '';
+          }
+
+          function contactIsMine(contact) {
+            if (!contact) { return false; }
+            try {
+              var getters = window.require('WAWebFrontendContactGetters');
+              if (getters && typeof getters.getIsMyContact === 'function') {
+                return !!getters.getIsMyContact(contact);
+              }
+            } catch (e) {}
+            try {
+              if (typeof contact.isMyContact === 'boolean') { return contact.isMyContact; }
+              if (typeof contact.isContact === 'boolean') { return contact.isContact; }
+            } catch (e) {}
+            return !!(contact.name || contact.shortName || contact.username);
+          }
+
+          function contactSnapshot(cols, chat, contact) {
+            var out = {
+              name: '',
+              phone: '',
+              username: '',
+              about: '',
+              isBusiness: false,
+              isEnterprise: false,
+              isBlocked: false,
+              isMyContact: false
+            };
+            if (contact) {
+              out.name = contactNameOf(contact);
+              out.phone = normalizedPhone(contact.phoneNumber);
+              out.username = str(contact.username);
+              out.about = str(contact.textStatusString) ||
+                (typeof contact.status === 'string' ? contact.status : '');
+              out.isBusiness = !!contact.isBusiness;
+              out.isEnterprise = !!contact.isEnterprise;
+              out.isBlocked = !!contact.isContactBlocked;
+              out.isMyContact = contactIsMine(contact);
+            }
+            var chatId = str(chat && chat.id);
+            if (!out.phone && chatId.slice(-5) === '@c.us') {
+              out.phone = normalizedPhone(chatId);
+            }
+            if (!out.name) {
+              out.name = str(chat && (chat.name || chat.formattedTitle)) ||
+                out.username || out.phone || chatId;
+            }
+            if (!out.about) {
+              out.about = str(chat && chat.about);
+            }
+            return out;
+          }
+
+          function jidMatches(a, b) {
+            var left = str(a);
+            var right = str(b);
+            if (!left || !right) { return false; }
+            return left === right;
+          }
+
+          function isMeParticipant(participant, contact, me) {
+            var id = str(participant && participant.id);
+            var contactId = str(contact && contact.id);
+            var phone = str(contact && contact.phoneNumber);
+            var mePhone = str(me.contact && me.contact.phoneNumber);
+            if (jidMatches(id, me.pn) || jidMatches(id, me.lid)) { return true; }
+            if (jidMatches(contactId, me.pn) || jidMatches(contactId, me.lid)) { return true; }
+            if (mePhone && jidMatches(phone, mePhone)) { return true; }
+            try {
+              if (participant && typeof participant.isMe === 'boolean') {
+                return participant.isMe;
+              }
+            } catch (e) {}
+            return false;
+          }
+
+          function isActiveGroupMember(cols, chat, gm) {
+            if (chat && chat.isReadOnly) { return false; }
+            try {
+              if (gm && typeof gm.iAmMember === 'function') {
+                return !!gm.iAmMember();
+              }
+            } catch (e) {}
+            var participants = modelList(gm && (gm.participants || gm.__x_participants));
+            if (!participants.length) { return true; }
+            var me = meAccounts(cols);
+            for (var i = 0; i < participants.length; i++) {
+              var p = participants[i];
+              var contact = null;
+              try { contact = p && p.contact; } catch (e) {}
+              if (isMeParticipant(p, contact, me)) { return true; }
+            }
+            return false;
+          }
+
+          async function communitySubgroupsOf(cols, chat, gm) {
+            var parentId = str(chat && chat.id);
+            var metas = [];
+            var out = [];
+            var seen = {};
+            function addSubgroup(meta, sourceChat) {
+              var id = str(meta && meta.id) || str(sourceChat && sourceChat.id);
+              if (!id || id === parentId || seen[id]) { return; }
+              seen[id] = true;
+              var subChat = sourceChat || findChat(cols, id);
+              var subMeta = meta || groupMetadataOf(subChat) || {};
+              var participants = modelList(
+                (subMeta && (subMeta.participants || subMeta.__x_participants)) ||
+                (subChat && subChat.groupMetadata &&
+                  subChat.groupMetadata.participants)
+              );
+              var size = safeNumber(
+                (subMeta && (subMeta.size || subMeta.__x_size)) ||
+                (subChat && subChat.groupMetadata && subChat.groupMetadata.size),
+                0
+              );
+              var count = Math.max(0, size);
+              if (participants.length > count) { count = participants.length; }
+              var name = str(subMeta && (subMeta.subject || subMeta.name)) ||
+                str(subChat && (subChat.name || subChat.formattedTitle)) ||
+                id;
+              var avatar = '';
+              try {
+                avatar = avatarUrlOf(
+                  subChat || { id: id },
+                  contactOf(cols, subChat || { id: id }),
+                  cols
+                );
+              } catch (e) {}
+              out.push({
+                id: id,
+                name: name,
+                memberCount: count,
+                avatarUrl: avatar
+              });
+            }
+            try {
+              var dbCommunity = window.require('WAWebDBCommunity');
+              if (dbCommunity &&
+                  typeof dbCommunity.getJoinedSubgroupsMetadata === 'function') {
+                var fetched = await dbCommunity.getJoinedSubgroupsMetadata(parentId);
+                metas = modelList(fetched);
+              }
+            } catch (e) { metas = []; }
+            for (var i = 0; i < metas.length; i++) {
+              var meta = metas[i];
+              addSubgroup(meta, findChat(cols, str(meta && meta.id)));
+            }
+            var joinedIds = modelList(
+              gm && (gm.joinedSubgroups || gm.__x_joinedSubgroups)
+            );
+            for (var j = 0; j < joinedIds.length; j++) {
+              var item = joinedIds[j];
+              var joinedId = typeof item === 'string'
+                ? item
+                : str(item && (item.id || item.__x_id));
+              if (joinedId && !seen[joinedId]) {
+                addSubgroup(null, findChat(cols, joinedId));
+              }
+            }
+            try {
+              var allChats = cols.Chat && cols.Chat.getModelsArray
+                ? (cols.Chat.getModelsArray() || []) : [];
+              for (var k = 0; k < allChats.length; k++) {
+                var candidate = allChats[k];
+                var candidateMeta = groupMetadataOf(candidate);
+                var parent = candidateMeta && (
+                  str(candidateMeta.parentGroup || candidateMeta.__x_parentGroup)
+                );
+                if (parent === parentId) { addSubgroup(null, candidate); }
+              }
+            } catch (e) {}
+            out.sort(function (a, b) {
+              return (b.memberCount || 0) - (a.memberCount || 0);
+            });
+            return out;
+          }
+
+          async function chatDetail(chatId, requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var chat = findChat(cols, chatId);
+              if (!chat) { throw new Error('chat not found'); }
+              var kind = detailKindOf(chat);
+              var contact = contactOf(cols, chat);
+              var contactInfo = contactSnapshot(cols, chat, contact);
+              var name = contactInfo.name;
+              var chatName = str(chat.name || chat.formattedTitle);
+              if (chatName && !/^[+\d\s()-]+$/.test(chatName)) {
+                name = chatName;
+              }
+              var detail = {
+                chatId: str(chat.id),
+                kind: kind,
+                name: name || str(chat.id),
+                avatarUrl: avatarUrlOf(chat, contact, cols),
+                avatarFullUrl: avatarFullUrlOf(chat, contact, cols),
+                phone: '',
+                username: '',
+                about: '',
+                isBusiness: false,
+                isEnterprise: false,
+                isBlocked: false,
+                isMyContact: false,
+                description: '',
+                owner: '',
+                createdAt: 0,
+                memberCount: 0,
+                adminCount: 0,
+                participants: [],
+                isAdmin: false,
+                isSuperAdmin: false,
+                isMember: true,
+                isReadOnly: false,
+                isAnnounce: false,
+                isRestrict: false,
+                ephemeralSeconds: 0,
+                membershipApproval: false,
+                parentCommunityId: '',
+                parentCommunityName: '',
+                isParentGroup: false,
+                subgroups: [],
+                subgroupCount: 0,
+                isTerminated: false,
+                isSuspended: false,
+                followers: 0,
+                isVerified: false
+              };
+              if (kind === 'contact') {
+                detail.name = contactInfo.name || name || str(chat.id);
+                detail.phone = contactInfo.phone;
+                detail.username = contactInfo.username;
+                detail.about = contactInfo.about;
+                detail.isBusiness = contactInfo.isBusiness;
+                detail.isEnterprise = contactInfo.isEnterprise;
+                detail.isBlocked = contactInfo.isBlocked;
+                detail.isMyContact = contactInfo.isMyContact;
+              } else if (kind === 'channel') {
+                var meta = null;
+                try {
+                  meta = chat.__x_newsletterMetadata || chat.newsletterMetadata || null;
+                } catch (e) { meta = null; }
+                if (meta) {
+                  name = str(meta.__x_name || meta.name) || name;
+                  detail.description = str(
+                    meta.__x_description || meta.description
+                  );
+                  detail.followers = Math.max(0, safeNumber(
+                    meta.__x_subscriberCount || meta.subscriberCount ||
+                    meta.__x_followersCount || meta.followersCount ||
+                    meta.__x_memberCount || meta.memberCount, 0
+                  ));
+                  detail.isVerified = !!(meta.__x_verified || meta.verified);
+                  detail.createdAt = Math.max(0, safeNumber(
+                    meta.__x_creationTime || meta.creationTime ||
+                    meta.__x_creation || meta.creation, 0
+                  ));
+                }
+                if (!detail.description) {
+                  detail.description = str(chat.about || '');
+                }
+                detail.name = name || str(chat.id);
+                detail.followers = Math.max(detail.followers, safeNumber(
+                  chat.__x_subscriberCount || chat.subscriberCount ||
+                  chat.__x_followersCount || chat.followersCount, 0
+                ));
+                detail.isVerified = detail.isVerified ||
+                  !!(chat.__x_verified || chat.verified);
+              } else {
+                var gm = groupMetadataOf(chat) || {};
+                var me = meAccounts(cols);
+                var participantsRaw = modelList(
+                  gm.participants || gm.__x_participants
+                );
+                var participants = [];
+                var adminCount = 0;
+                var meFound = false;
+                for (var i = 0; i < participantsRaw.length; i++) {
+                  var p = participantsRaw[i];
+                  if (!p) { continue; }
+                  var pContact = null;
+                  try { pContact = p.contact; } catch (e) {}
+                  if (!pContact) {
+                    try {
+                      if (cols.Contact && typeof cols.Contact.get === 'function') {
+                        pContact = cols.Contact.get(str(p.id));
+                      }
+                    } catch (e) {}
+                  }
+                  var pInfo = contactSnapshot(
+                    cols,
+                    { id: str(p.id) },
+                    pContact
+                  );
+                  var isAdmin = !!p.isAdmin;
+                  var isSuperAdmin = !!p.isSuperAdmin;
+                  var isMe = isMeParticipant(p, pContact, me);
+                  if (isAdmin || isSuperAdmin) { adminCount++; }
+                  if (isMe) { meFound = true; }
+                  if (participants.length < 200) {
+                    participants.push({
+                      id: str(p.id),
+                      name: pInfo.name || str(p.id),
+                      phone: pInfo.phone,
+                      isAdmin: isAdmin,
+                      isSuperAdmin: isSuperAdmin,
+                      isMe: isMe
+                    });
+                  }
+                }
+                participants.sort(function (a, b) {
+                  var left = (a.isSuperAdmin ? 2 : 0) + (a.isAdmin ? 1 : 0);
+                  var right = (b.isSuperAdmin ? 2 : 0) + (b.isAdmin ? 1 : 0);
+                  if (left !== right) { return right - left; }
+                  if (a.isMe !== b.isMe) { return a.isMe ? -1 : 1; }
+                  return (a.name || '').localeCompare(b.name || '');
+                });
+                var isAdmin = false;
+                var isSuperAdmin = false;
+                var isMember = true;
+                try {
+                  if (typeof gm.iAmAdmin === 'function') {
+                    isAdmin = !!gm.iAmAdmin();
+                  }
+                  if (typeof gm.iAmSuperAdmin === 'function') {
+                    isSuperAdmin = !!gm.iAmSuperAdmin();
+                  }
+                  if (typeof gm.iAmMember === 'function') {
+                    isMember = !!gm.iAmMember();
+                  } else if (participantsRaw.length) {
+                    isMember = meFound;
+                  }
+                } catch (e) {
+                  isMember = meFound || !chat.isReadOnly;
+                }
+                if (!isAdmin && !isSuperAdmin) {
+                  for (var a = 0; a < participants.length; a++) {
+                    if (participants[a].isMe) {
+                      isAdmin = participants[a].isAdmin;
+                      isSuperAdmin = participants[a].isSuperAdmin;
+                      break;
+                    }
+                  }
+                }
+                var ownerId = str(gm.owner || gm.__x_owner);
+                var ownerName = ownerId ? contactNameFromJid(cols, ownerId) : '';
+                var parentId = str(gm.parentGroup || gm.__x_parentGroup);
+                var parentName = '';
+                if (parentId) {
+                  var parentChat = findChat(cols, parentId);
+                  parentName = parentChat
+                    ? str(parentChat.name || parentChat.formattedTitle)
+                    : contactNameFromJid(cols, parentId);
+                }
+                var isParent = !!(gm.__x_isParentGroup || gm.isParentGroup);
+                var subgroups = [];
+                if (isParent) {
+                  try {
+                    subgroups = await communitySubgroupsOf(cols, chat, gm);
+                  } catch (e) { subgroups = []; }
+                }
+                var memberCount = Math.max(
+                  0,
+                  safeNumber(gm.size || gm.__x_size, 0)
+                );
+                if (participantsRaw.length > memberCount) {
+                  memberCount = participantsRaw.length;
+                }
+                var joinedIds = modelList(
+                  gm.joinedSubgroups || gm.__x_joinedSubgroups
+                );
+                var subgroupCount = subgroups.length;
+                if (!subgroupCount) { subgroupCount = joinedIds.length; }
+                if (!subgroupCount) {
+                  var declared = safeNumber(gm.numSubgroups || gm.__x_numSubgroups, 0);
+                  if (declared > 0) { subgroupCount = declared; }
+                }
+                detail.name = str(gm.subject || gm.__x_subject) || name ||
+                  str(chat.id);
+                detail.description = str(gm.desc || gm.__x_desc);
+                if (!detail.description) { detail.description = str(chat.about || ''); }
+                detail.owner = ownerName || ownerId;
+                detail.createdAt = Math.max(0, safeNumber(
+                  gm.creation || gm.__x_creation, 0
+                ));
+                detail.memberCount = memberCount;
+                detail.adminCount = adminCount;
+                detail.participants = participants;
+                detail.isAdmin = isAdmin;
+                detail.isSuperAdmin = isSuperAdmin;
+                detail.isMember = isMember;
+                detail.isReadOnly = !!chat.isReadOnly || !isMember;
+                detail.isAnnounce = !!(gm.announce || gm.__x_announce);
+                detail.isRestrict = !!(gm.restrict || gm.__x_restrict);
+                detail.ephemeralSeconds = Math.max(0, safeNumber(
+                  gm.ephemeralDuration || gm.__x_ephemeralDuration, 0
+                ));
+                detail.membershipApproval = !!(
+                  gm.membershipApprovalMode || gm.__x_membershipApprovalMode
+                );
+                detail.parentCommunityId = parentId;
+                detail.parentCommunityName = parentName;
+                detail.isParentGroup = isParent;
+                detail.subgroups = subgroups;
+                detail.subgroupCount = subgroupCount;
+                detail.isTerminated = !!(gm.terminated || gm.__x_terminated);
+                detail.isSuspended = !!(gm.suspended || gm.__x_suspended);
+              }
+              post({
+                type: 'chat-detail',
+                chatId: str(chatId),
+                requestId: requestId || '',
+                ok: true,
+                error: '',
+                data: detail
+              });
+            } catch (e) {
+              post({
+                type: 'chat-detail',
+                chatId: str(chatId),
+                requestId: requestId || '',
+                ok: false,
+                error: sendErrorText(e)
+              });
+            }
+          }
+
+          function unproxyChat(chat) {
+            try {
+              var stateUtils = window.require('WAWebStateUtils');
+              if (stateUtils && typeof stateUtils.unproxy === 'function') {
+                return stateUtils.unproxy(chat);
+              }
+            } catch (e) {}
+            return chat;
+          }
+
+          async function sendDeleteChat(chat) {
+            var mod = window.require('WAWebDeleteChatAction');
+            if (!mod) { throw new Error('delete chat API unavailable'); }
+            var target = unproxyChat(chat);
+            if (typeof mod.sendDeleteWithStatus === 'function') {
+              var result = await mod.sendDeleteWithStatus(target, false);
+              if (result === false) { return false; }
+              if (result && typeof result.status === 'number') {
+                return result.status === 200;
+              }
+              return true;
+            }
+            if (typeof mod.sendDelete === 'function') {
+              await mod.sendDelete(target, false);
+              return true;
+            }
+            throw new Error('delete chat API unavailable');
+          }
+
+          async function exitGroupWithApi(chat) {
+            var mod = window.require('WAWebExitGroupAction');
+            if (!mod || typeof mod.sendExitGroup !== 'function') {
+              throw new Error('exit group API unavailable');
+            }
+            var result = await mod.sendExitGroup(unproxyChat(chat));
+            return result !== false;
+          }
+
+          async function leaveCommunityJob(chatId) {
+            var job = window.require('WAWebGroupExitJob');
+            if (!job || typeof job.leaveCommunity !== 'function') {
+              throw new Error('exit community API unavailable');
+            }
+            var result = await job.leaveCommunity(chatId);
+            var code = result && typeof result.code !== 'undefined'
+              ? Number(result.code) : NaN;
+            if (code === 200) { return true; }
+            throw new Error(
+              'community leave failed' +
+              (isFinite(code) ? ' (code ' + code + ')' : '')
+            );
+          }
+
+          async function deleteGroupAction(cols, chat) {
+            var gm = groupMetadataOf(chat);
+            var active = isActiveGroupMember(cols, chat, gm);
+            if (active) {
+              var exited = await exitGroupWithApi(chat);
+              if (!exited && !chat.isReadOnly) {
+                throw new Error('could not exit group');
+              }
+            }
+            var deleted = await sendDeleteChat(chat);
+            if (!deleted) { throw new Error('could not delete group'); }
+            return [str(chat.id)];
+          }
+
+          async function exitGroupAction(cols, chat) {
+            var gm = groupMetadataOf(chat);
+            if (!isActiveGroupMember(cols, chat, gm)) {
+              throw new Error('already left group');
+            }
+            var exited = await exitGroupWithApi(chat);
+            if (!exited) { throw new Error('could not exit group'); }
+            return [];
+          }
+
+          async function exitCommunityAction(cols, chat, gm) {
+            var chatId = str(chat.id);
+            await leaveCommunityJob(chatId);
+            try {
+              if (gm && typeof gm.trigger === 'function') {
+                gm.trigger('exitParentGroup');
+              }
+            } catch (e) {}
+            return [];
+          }
+
+          async function deleteCommunityAction(cols, chat, gm) {
+            var chatId = str(chat.id);
+            var subgroupChats = [];
+            var removedIds = [];
+            try {
+              var subgroups = await communitySubgroupsOf(cols, chat, gm);
+              for (var i = 0; i < subgroups.length; i++) {
+                var subChat = findChat(cols, subgroups[i].id);
+                if (subChat) { subgroupChats.push(subChat); }
+              }
+            } catch (e) { subgroupChats = []; }
+            await leaveCommunityJob(chatId);
+            try {
+              if (gm && typeof gm.trigger === 'function') {
+                gm.trigger('exitParentGroup');
+              }
+            } catch (e) {}
+            for (var j = 0; j < subgroupChats.length; j++) {
+              var sub = subgroupChats[j];
+              var subId = str(sub.id);
+              try {
+                if (await sendDeleteChat(sub)) { removedIds.push(subId); }
+              } catch (e) {}
+            }
+            var parentDeleted = await sendDeleteChat(chat);
+            if (!parentDeleted) { throw new Error('could not delete community'); }
+            removedIds.push(chatId);
+            return removedIds;
+          }
+
+          async function deleteContactAction(cols, chat) {
+            var contact = contactOf(cols, chat);
+            if (!contact) { throw new Error('contact not found'); }
+            var mod = window.require('WAWebDeleteContactAction');
+            if (!mod || typeof mod.deleteContactAction !== 'function') {
+              throw new Error('delete contact API unavailable');
+            }
+            var contactId = str(contact.id) || str(chat.id);
+            var phone = str(contact.phoneNumber);
+            var username = str(contact.username);
+            var lid = contactId.slice(-4) === '@lid'
+              ? contactId : str(contact.lid);
+            var payload = null;
+            if (username && lid.slice(-4) === '@lid') {
+              payload = { username: username, lid: lid };
+            } else if (phone) {
+              payload = { phoneNumber: phone };
+            } else {
+              payload = { phoneNumber: contactId };
+            }
+            var result = await mod.deleteContactAction(payload);
+            if (result === false) { throw new Error('could not delete contact'); }
+            if (result && typeof result === 'object') {
+              if (result.ok === false) {
+                throw new Error(sendErrorText(result.error || 'could not delete contact'));
+              }
+              if (typeof result.status === 'number' && result.status >= 400) {
+                throw new Error('could not delete contact');
+              }
+            }
+            return [];
+          }
+
+          async function chatAction(action, chatId, requestId) {
+            var cols = window.__WAVI_COLS__;
+            var removedIds = [];
+            try {
+              if (!cols) { throw new Error('store not ready'); }
+              var chat = findChat(cols, chatId);
+              if (!chat) { throw new Error('chat not found'); }
+              if (action === 'delete_chat') {
+                var kind = detailKindOf(chat);
+                if (kind === 'community') {
+                  removedIds = await deleteCommunityAction(
+                    cols, chat, groupMetadataOf(chat)
+                  );
+                } else if (kind === 'group') {
+                  removedIds = await deleteGroupAction(cols, chat);
+                } else {
+                  var deleted = await sendDeleteChat(chat);
+                  if (!deleted) { throw new Error('could not delete chat'); }
+                  removedIds = [str(chat.id)];
+                }
+              } else if (action === 'delete_contact') {
+                removedIds = await deleteContactAction(cols, chat);
+              } else if (action === 'exit_group') {
+                removedIds = await exitGroupAction(cols, chat);
+              } else if (action === 'delete_group') {
+                removedIds = await deleteGroupAction(cols, chat);
+              } else if (action === 'exit_community') {
+                removedIds = await exitCommunityAction(
+                  cols, chat, groupMetadataOf(chat)
+                );
+              } else if (action === 'delete_community') {
+                removedIds = await deleteCommunityAction(
+                  cols, chat, groupMetadataOf(chat)
+                );
+              } else {
+                throw new Error('unsupported action');
+              }
+              post({
+                type: 'chat-action-result',
+                chatId: str(chatId),
+                action: action,
+                ok: true,
+                error: '',
+                requestId: requestId || '',
+                removedChatIds: removedIds || []
+              });
+              setTimeout(function () {
+                try { chatsSnapshot(cols); } catch (e) {}
+              }, 700);
+            } catch (e) {
+              post({
+                type: 'chat-action-result',
+                chatId: str(chatId),
+                action: action,
+                ok: false,
+                error: sendErrorText(e),
+                requestId: requestId || '',
+                removedChatIds: removedIds || []
+              });
+            }
+          }
+
           var attempts = 0;
           var lastChatsJson = null;
           function init() {
@@ -2885,6 +3571,32 @@ internal object StoreScript {
             } catch (e) {
               post({ type: 'logout-result', ok: false, error: sendErrorText(e) });
             }
+          };
+
+          window.__WAVI_CHAT_DETAIL__ = function (chatId, requestId) {
+            chatDetail(chatId, requestId).catch(function (e) {
+              post({
+                type: 'chat-detail',
+                chatId: chatId,
+                requestId: requestId || '',
+                ok: false,
+                error: sendErrorText(e)
+              });
+            });
+          };
+
+          window.__WAVI_CHAT_ACTION__ = function (action, chatId, requestId) {
+            chatAction(action, chatId, requestId).catch(function (e) {
+              post({
+                type: 'chat-action-result',
+                chatId: chatId,
+                action: action,
+                ok: false,
+                error: sendErrorText(e),
+                requestId: requestId || '',
+                removedChatIds: []
+              });
+            });
           };
 
           init();

@@ -17,6 +17,9 @@ interface CallDao {
     @Upsert
     suspend fun upsertAll(calls: List<CallEntity>)
 
+    @Query("DELETE FROM calls WHERE chatId = :chatId")
+    suspend fun deleteForChat(chatId: String)
+
     @Query("DELETE FROM calls")
     suspend fun clear()
 
