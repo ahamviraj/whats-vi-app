@@ -85,4 +85,45 @@ class ChatActionHelpersTest {
         assertFalse(isDeleteAction(EngineIpc.CHAT_ACTION_EXIT_GROUP))
         assertFalse(isDeleteAction(EngineIpc.CHAT_ACTION_EXIT_COMMUNITY))
     }
+
+    @Test
+    fun groupManagementActionsAreClassifiedAndHaveSuccessCopy() {
+        val actions = listOf(
+            EngineIpc.CHAT_ACTION_ADD_MEMBERS,
+            EngineIpc.CHAT_ACTION_REMOVE_MEMBER,
+            EngineIpc.CHAT_ACTION_PROMOTE_MEMBER,
+            EngineIpc.CHAT_ACTION_DEMOTE_MEMBER,
+            EngineIpc.CHAT_ACTION_SET_SUBJECT,
+            EngineIpc.CHAT_ACTION_SET_DESCRIPTION,
+            EngineIpc.CHAT_ACTION_SET_GROUP_PHOTO,
+            EngineIpc.CHAT_ACTION_DELETE_GROUP_PHOTO
+        )
+        actions.forEach { action ->
+            assertTrue(action, isGroupManagementAction(action))
+            assertFalse(action, isDeleteAction(action))
+        }
+        assertTrue(isGroupManagementAction(EngineIpc.CHAT_ACTION_CREATE_GROUP))
+        assertFalse(isGroupManagementAction(EngineIpc.CHAT_ACTION_DELETE_CHAT))
+        assertEquals(
+            "Group created",
+            actionSuccessMessage(EngineIpc.CHAT_ACTION_CREATE_GROUP)
+        )
+        assertEquals(
+            "Member promoted to admin",
+            actionSuccessMessage(EngineIpc.CHAT_ACTION_PROMOTE_MEMBER)
+        )
+        assertEquals(
+            "Group description updated",
+            actionSuccessMessage(EngineIpc.CHAT_ACTION_SET_DESCRIPTION)
+        )
+    }
+
+    @Test
+    fun dialerMembersNormalizeSeparators() {
+        assertEquals(
+            "911234567890,447700900000",
+            normalizeDialerMembers(" 911234567890 ,\n 447700900000 ; ")
+        )
+        assertEquals("", normalizeDialerMembers("  , \n "))
+    }
 }

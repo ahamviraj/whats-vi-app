@@ -14,7 +14,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -80,7 +83,8 @@ internal fun SearchScreen(
     chats: List<ChatEntity>,
     repository: ChatRepository,
     onBack: () -> Unit,
-    onOpenChat: (String) -> Unit
+    onOpenChat: (String) -> Unit,
+    onChatLongClick: (ChatEntity) -> Unit = {}
 ) {
     var results by remember { mutableStateOf(emptyList<SearchResult>()) }
     var loading by remember { mutableStateOf(false) }
@@ -257,7 +261,8 @@ internal fun SearchScreen(
             when (state) {
                 SearchContentState.Suggestions -> SearchSuggestions(
                     chats = chats,
-                    onOpenChat = onOpenChat
+                    onOpenChat = onOpenChat,
+                    onChatLongClick = onChatLongClick
                 )
                 SearchContentState.Loading -> Box(
                     modifier = Modifier.fillMaxSize(),
@@ -323,7 +328,15 @@ internal fun SearchScreen(
                                 ),
                                 fadeOutSpec = tween(150)
                             ),
-                            onClick = { onOpenChat(result.chatId) }
+                            onClick = { onOpenChat(result.chatId) },
+                            onLongClick = if (result.kind == SearchResultKind.CHAT) {
+                                {
+                                    chats.firstOrNull { it.id == result.chatId }
+                                        ?.let(onChatLongClick)
+                                }
+                            } else {
+                                null
+                            }
                         )
                     }
                 }
@@ -360,7 +373,11 @@ private enum class SearchContentState {
 }
 
 @Composable
-private fun SearchSuggestions(chats: List<ChatEntity>, onOpenChat: (String) -> Unit) {
+private fun SearchSuggestions(
+    chats: List<ChatEntity>,
+    onOpenChat: (String) -> Unit,
+    onChatLongClick: (ChatEntity) -> Unit
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)
@@ -410,19 +427,26 @@ private fun SearchSuggestions(chats: List<ChatEntity>, onOpenChat: (String) -> U
                         )
                         .pressScale(pressedScale = 0.98f)
                 ) {
-                    ChatRowCard(chat = chat, pinned = false, onClick = { onOpenChat(chat.id) })
+                    ChatRowCard(
+                        chat = chat,
+                        pinned = false,
+                        onClick = { onOpenChat(chat.id) },
+                        onLongClick = { onChatLongClick(chat) }
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchResultCard(
     result: SearchResult,
     query: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     val title = result.chatName.ifBlank { result.chatId }
     val snippet = when {
@@ -433,13 +457,23 @@ private fun SearchResultCard(
         else -> typeLabel(result.type)
     }
     val preview = chatPreviewWithSender(snippet, result.fromMe)
+    val shape = RoundedCornerShape(22.dp)
+    val clickModifier = if (onLongClick != null) {
+        Modifier
+            .clip(shape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier
+            .clip(shape)
+            .combinedClickable(onClick = onClick, onLongClick = {})
+    }
     Surface(
-        onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .pressScale(pressedScale = 0.98f)
-            .enterAppear(slideYFrom = 10.dp, durationMillis = 240),
-        shape = RoundedCornerShape(22.dp),
+            .enterAppear(slideYFrom = 10.dp, durationMillis = 240)
+            .then(clickModifier),
+        shape = shape,
         color = Card,
         border = BorderStroke(1.dp, Line),
         shadowElevation = 2.dp

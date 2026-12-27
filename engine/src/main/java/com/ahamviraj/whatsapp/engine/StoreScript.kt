@@ -524,7 +524,42 @@ internal object StoreScript {
             return '';
           }
 
-          function serializeChat(chat, cols) {
+          function chatLabelIds(chat) {
+            var out = [];
+            try {
+              var raw = chat && (chat.__x_labels || chat.labels || chat.labelIds);
+              if (raw && typeof raw.getModelsArray === 'function') {
+                raw = raw.getModelsArray() || [];
+              }
+              if (raw && typeof raw.length === 'number') {
+                for (var i = 0; i < raw.length; i++) {
+                  var item = raw[i];
+                  var id = item && typeof item === 'object'
+                    ? str(item.id || item.__x_id) : str(item);
+                  id = id.trim();
+                  if (id && out.indexOf(id) < 0) { out.push(id); }
+                }
+              }
+            } catch (e) {}
+            return out;
+          }
+
+          function favoriteChatIds(cols) {
+            var set = {};
+            try {
+              var coll = cols && (cols.FavoriteCollection || cols.Favorites);
+              var arr = coll && typeof coll.getModelsArray === 'function'
+                ? (coll.getModelsArray() || []) : [];
+              for (var i = 0; i < arr.length; i++) {
+                var item = arr[i];
+                var id = str(item && (item.id || item.chatId || item.__x_id));
+                if (id) { set[id] = true; }
+              }
+            } catch (e) {}
+            return set;
+          }
+
+          function serializeChat(chat, cols, favorites) {
             try {
               var last = lastMessageOf(chat);
               var lastType = last ? (str(last.type) || 'message') : '';
@@ -597,7 +632,10 @@ internal object StoreScript {
                 avatarUrl: avatarUrlOf(chat, contact, cols),
                 avatarFullUrl: avatarFullUrlOf(chat, contact, cols),
                 phoneNumber: phoneNumber,
-                about: about
+                about: about,
+                labels: chatLabelIds(chat),
+                isFavorite: !!(chat.__x_isFavorite || chat.isFavorite ||
+                  (favorites && favorites[id]))
               };
             } catch (e) { return null; }
           }
@@ -976,10 +1014,11 @@ internal object StoreScript {
           function chatsSnapshot(cols) {
             try {
               var arr = cols.Chat.getModelsArray() || [];
+              var favorites = favoriteChatIds(cols);
               var out = [];
               var seen = {};
               for (var i = 0; i < arr.length; i++) {
-                var c = serializeChat(arr[i], cols);
+                var c = serializeChat(arr[i], cols, favorites);
                 if (c && c.id && !seen[c.id]) {
                   seen[c.id] = true;
                   out.push(c);
@@ -990,7 +1029,7 @@ internal object StoreScript {
                   typeof cols.WAWebNewsletterCollection.getModelsArray === 'function'
                   ? (cols.WAWebNewsletterCollection.getModelsArray() || []) : [];
                 for (var k = 0; k < nls.length; k++) {
-                  var nc = serializeChat(nls[k], cols);
+                  var nc = serializeChat(nls[k], cols, favorites);
                   if (nc && nc.id && !seen[nc.id]) {
                     seen[nc.id] = true;
                     out.push(nc);
@@ -1006,6 +1045,78 @@ internal object StoreScript {
               prefetchAvatars(cols);
             } catch (e) {
               post({ type: 'error', error: 'chats: ' + (e && e.message ? e.message : e) });
+            }
+          }
+
+          var lastChatListsJson = null;
+          function serializeLabel(label, index) {
+            try {
+              var raw = null;
+              if (label && typeof label.serialize === 'function') {
+                try { raw = label.serialize(); } catch (e) { raw = null; }
+              }
+              if (raw && typeof raw === 'object') {
+                var rawId = str(raw.id);
+                if (rawId) {
+                  return {
+                    id: rawId,
+                    name: str(raw.name) || rawId,
+                    colorIndex: safeNumber(raw.colorIndex, 0),
+                    count: safeNumber(raw.count, 0),
+                    chatCount: safeNumber(raw.chatCount, 0),
+                    orderIndex: safeNumber(raw.orderIndex, index),
+                    isActive: raw.isActive !== false,
+                    type: safeNumber(raw.type, 5),
+                    isImmutable: !!raw.isImmutable
+                  };
+                }
+              }
+              var id = str(label && (label.id || label.__x_id));
+              if (!id) { return null; }
+              return {
+                id: id,
+                name: str(label.__x_name || label.name) || id,
+                colorIndex: safeNumber(label.__x_colorIndex || label.colorIndex, 0),
+                count: safeNumber(label.__x_count || label.count, 0),
+                chatCount: safeNumber(label.__x_chatCount || label.chatCount, 0),
+                orderIndex: safeNumber(
+                  label.__x_orderIndex !== undefined
+                    ? label.__x_orderIndex : label.orderIndex, index
+                ),
+                isActive: (label.__x_isActive !== undefined
+                  ? label.__x_isActive : label.isActive) !== false,
+                type: safeNumber(label.__x_type !== undefined
+                  ? label.__x_type : label.type, 5),
+                isImmutable: !!(label.__x_isImmutable || label.isImmutable)
+              };
+            } catch (e) {
+              return null;
+            }
+          }
+
+          function chatListsSnapshot(cols) {
+            try {
+              var out = [];
+              var arr = cols && cols.Label && typeof cols.Label.getModelsArray === 'function'
+                ? (cols.Label.getModelsArray() || []) : [];
+              for (var i = 0; i < arr.length; i++) {
+                var item = serializeLabel(arr[i], i);
+                if (item) { out.push(item); }
+              }
+              out.sort(function (a, b) {
+                return (a.orderIndex || 0) - (b.orderIndex || 0) ||
+                  (a.name || '').localeCompare(b.name || '');
+              });
+              var json = JSON.stringify(out);
+              if (json !== lastChatListsJson) {
+                lastChatListsJson = json;
+                post({ type: 'chat-lists', data: out });
+              }
+            } catch (e) {
+              post({
+                type: 'error',
+                error: 'chat-lists: ' + (e && e.message ? e.message : e)
+              });
             }
           }
 
@@ -3212,9 +3323,747 @@ internal object StoreScript {
             return [];
           }
 
-          async function chatAction(action, chatId, requestId) {
+          function requireMod(name) {
+            try { return window.require ? window.require(name) : null; } catch (e) {
+              return null;
+            }
+          }
+
+          function actionErrorText(e) {
+            if (!e) { return 'unknown error'; }
+            var msg = '';
+            try { if (e.message) { msg = String(e.message); } } catch (err) {}
+            if (!msg) {
+              try { if (e.text) { msg = String(e.text); } } catch (err) {}
+            }
+            if (!msg || msg === '[object Object]') {
+              try { msg = String(e); } catch (err) { msg = ''; }
+            }
+            if (!msg || msg === '[object Object]') {
+              try { if (e.name) { msg = String(e.name); } } catch (err) {}
+            }
+            if (!msg || msg === '[object Object]') { msg = 'action failed'; }
+            if (msg === 'ActionError') { msg = 'action failed'; }
+            return msg;
+          }
+
+          function parseMemberIdsCsv(value) {
+            var out = [];
+            var parts = String(value == null ? '' : value).split(/[\n,;]+/);
+            for (var i = 0; i < parts.length; i++) {
+              var id = parts[i].trim();
+              if (id && out.indexOf(id) < 0) { out.push(id); }
+            }
+            return out;
+          }
+
+          function userWidFactory(jid) {
+            var value = str(jid);
+            if (!value) { return null; }
+            var factory = requireMod('WAWebWidFactory');
+            if (factory) {
+              try {
+                if (typeof factory.createUserWidOrThrow === 'function') {
+                  return factory.createUserWidOrThrow(value);
+                }
+              } catch (e) {}
+              try {
+                if (typeof factory.asUserWidOrThrow === 'function') {
+                  return factory.asUserWidOrThrow(value);
+                }
+              } catch (e) {}
+              try {
+                if (typeof factory.createWid === 'function') {
+                  return factory.createWid(value);
+                }
+              } catch (e) {}
+            }
+            try {
+              var widMod = requireMod('WAWebWid');
+              if (widMod) {
+                if (typeof widMod.createWid === 'function') {
+                  return widMod.createWid(value);
+                }
+                if (typeof widMod === 'function') { return widMod(value); }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          function normalizeMemberJid(value) {
+            var jid = str(value).trim();
+            if (!jid) { return ''; }
+            if (jid.indexOf('@') < 0) {
+              var digits = jid.replace(/\D/g, '');
+              if (!digits) { return ''; }
+              jid = digits + '@c.us';
+            }
+            if (jid.slice(-5) === '@g.us' || jid.slice(-11) === '@newsletter') {
+              return '';
+            }
+            return jid;
+          }
+
+          function contactForMember(cols, rawId) {
+            var jid = normalizeMemberJid(rawId);
+            if (!jid) { return null; }
+            var contact = null;
+            try {
+              if (cols.Contact && typeof cols.Contact.get === 'function') {
+                contact = cols.Contact.get(jid);
+              }
+            } catch (e) { contact = null; }
+            if (contact) { return contact; }
+            var wid = userWidFactory(jid);
+            if (!wid) { return null; }
+            if (jid.slice(-4) === '@lid') {
+              return {
+                id: wid, lid: wid, phoneNumber: null,
+                name: '', pushname: '', shortName: '', username: ''
+              };
+            }
+            return {
+              id: wid, lid: null, phoneNumber: wid,
+              name: '', pushname: '', shortName: '', username: ''
+            };
+          }
+
+          function groupParticipantById(gm, id) {
+            var target = str(id);
+            if (!target) { return null; }
+            var participants = modelList(gm && (gm.participants || gm.__x_participants));
+            for (var i = 0; i < participants.length; i++) {
+              var p = participants[i];
+              if (!p) { continue; }
+              if (str(p.id) === target) { return p; }
+              try {
+                if (p.phoneNumber && str(p.phoneNumber) === target) { return p; }
+              } catch (e) {}
+              try {
+                if (p.userWid && str(p.userWid) === target) { return p; }
+              } catch (e) {}
+            }
+            try {
+              if (gm && gm.participants && typeof gm.participants.get === 'function') {
+                var direct = gm.participants.get(target);
+                if (direct) { return direct; }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          function resolveGroupParticipants(gm, ids) {
+            var out = [];
+            for (var i = 0; i < ids.length; i++) {
+              var p = groupParticipantById(gm, ids[i]);
+              if (!p) { throw new Error('member not found'); }
+              if (out.indexOf(p) < 0) { out.push(p); }
+            }
+            if (!out.length) { throw new Error('member required'); }
+            return out;
+          }
+
+          function requireGroupChat(cols, chatId) {
+            var chat = findChat(cols, chatId);
+            if (!chat) { throw new Error('chat not found'); }
+            var id = str(chat.id);
+            if (id.slice(-5) !== '@g.us' && !groupMetadataOf(chat)) {
+              throw new Error('not a group');
+            }
+            return chat;
+          }
+
+          function refreshGroupViews(cols, chatId) {
+            setTimeout(function () {
+              try { chatsSnapshot(cols); } catch (e) {}
+              try { chatListsSnapshot(cols); } catch (e) {}
+              try {
+                if (chatId) { chatDetail(chatId, ''); }
+              } catch (e) {}
+            }, 900);
+          }
+
+          async function addGroupMembersAction(cols, chat, ids) {
+            var mod = requireMod('WAWebModifyParticipantsGroupAction');
+            if (!mod || typeof mod.addParticipants !== 'function') {
+              throw new Error('add member API unavailable');
+            }
+            var contacts = [];
+            var seen = {};
+            for (var i = 0; i < ids.length; i++) {
+              var jid = normalizeMemberJid(ids[i]);
+              if (!jid || seen[jid]) { continue; }
+              seen[jid] = true;
+              var contact = contactForMember(cols, jid);
+              if (contact) { contacts.push(contact); }
+            }
+            if (!contacts.length) { throw new Error('Select at least one member'); }
+            await mod.addParticipants(chat, contacts, [], 'chat_add');
+          }
+
+          async function removeGroupMembersAction(cols, chat, ids) {
+            var gm = groupMetadataOf(chat);
+            var participants = resolveGroupParticipants(gm, ids);
+            var mod = requireMod('WAWebModifyParticipantsGroupAction');
+            if (!mod || typeof mod.removeParticipants !== 'function') {
+              throw new Error('remove member API unavailable');
+            }
+            var result = await mod.removeParticipants(chat, participants);
+            if (result === false) { throw new Error('could not remove member'); }
+          }
+
+          async function promoteGroupMembersAction(cols, chat, ids) {
+            var gm = groupMetadataOf(chat);
+            var participants = resolveGroupParticipants(gm, ids);
+            var mod = requireMod('WAWebModifyParticipantsGroupAction');
+            if (!mod || typeof mod.promoteParticipants !== 'function') {
+              throw new Error('promote member API unavailable');
+            }
+            var result = await mod.promoteParticipants(chat, participants);
+            if (result === false) { throw new Error('could not make admin'); }
+          }
+
+          async function demoteGroupMembersAction(cols, chat, ids) {
+            var gm = groupMetadataOf(chat);
+            var participants = resolveGroupParticipants(gm, ids);
+            var mod = requireMod('WAWebModifyParticipantsGroupAction');
+            if (!mod || typeof mod.demoteParticipants !== 'function') {
+              throw new Error('demote member API unavailable');
+            }
+            var result = await mod.demoteParticipants(chat, participants);
+            if (result === false) { throw new Error('could not dismiss admin'); }
+          }
+
+          async function setGroupSubjectAction(cols, chat, subjectText) {
+            var value = String(subjectText == null ? '' : subjectText).trim();
+            if (!value) { throw new Error('Group name cannot be empty'); }
+            var gm = groupMetadataOf(chat);
+            var current = str(gm && (gm.subject || gm.__x_subject)) || str(chat.name);
+            if (current && value === current) {
+              throw new Error('Group name is unchanged');
+            }
+            var mod = requireMod('WAWebSetSubjectGroupAction');
+            if (mod && typeof mod.setGroupSubject === 'function') {
+              var result = await mod.setGroupSubject(chat, value);
+              if (result === false) { throw new Error('Could not rename group'); }
+              return;
+            }
+            var job = requireMod('WAWebGroupModifyInfoJob');
+            if (!job || typeof job.setGroupSubject !== 'function') {
+              throw new Error('group rename unavailable');
+            }
+            await job.setGroupSubject(unproxyChat(chat).id, value);
+          }
+
+          async function setGroupDescriptionAction(cols, chat, descriptionText) {
+            var value = String(descriptionText == null ? '' : descriptionText).trim();
+            var gm = groupMetadataOf(chat) || {};
+            var current = str(gm.desc || gm.__x_desc).trim();
+            if (value === current) {
+              throw new Error(value
+                ? 'Group description is unchanged'
+                : 'Group description is already empty');
+            }
+            var mod = requireMod('WAWebSetDescAction');
+            var fn = null;
+            if (mod) {
+              var names = [
+                'setGroupDescription', 'setDesc', 'setGroupDesc', 'default'
+              ];
+              for (var i = 0; i < names.length; i++) {
+                if (typeof mod[names[i]] === 'function') {
+                  fn = mod[names[i]];
+                  break;
+                }
+              }
+              if (!fn && typeof mod === 'function') { fn = mod; }
+              if (!fn) {
+                try {
+                  for (var key in mod) {
+                    if (typeof mod[key] === 'function' && /desc/i.test(key)) {
+                      fn = mod[key];
+                      break;
+                    }
+                  }
+                } catch (e) {}
+              }
+            }
+            if (fn) {
+              var result = await fn(chat, value);
+              if (result === false) {
+                throw new Error('could not update description');
+              }
+              return;
+            }
+            var job = requireMod('WAWebGroupModifyInfoJob');
+            if (!job || typeof job.setGroupDescription !== 'function') {
+              throw new Error('group description unavailable');
+            }
+            var newDescId = '';
+            try {
+              var rnd = requireMod('WARandomHex');
+              if (rnd && typeof rnd.randomHex === 'function') {
+                newDescId = str(rnd.randomHex(8));
+              }
+            } catch (e) {}
+            if (!newDescId) {
+              newDescId = Math.random().toString(16).slice(2, 10);
+            }
+            await job.setGroupDescription({
+              desc: value === '' ? null : value,
+              groupWid: unproxyChat(chat).id,
+              newDescId: newDescId,
+              prevDescId: gm.descId || gm.__x_descId
+            });
+          }
+
+          function groupProfilePicThumb(cols, chat) {
+            var chatId = str(chat.id);
+            var thumb = null;
+            try {
+              if (cols.ProfilePicThumb && typeof cols.ProfilePicThumb.get === 'function') {
+                thumb = cols.ProfilePicThumb.get(chatId);
+              }
+            } catch (e) { thumb = null; }
+            if (thumb) { return thumb; }
+            try {
+              if (cols.ProfilePicThumb && typeof cols.ProfilePicThumb.gadd === 'function') {
+                return cols.ProfilePicThumb.gadd({ id: chatId });
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          async function photoJpegsFromUrl(url) {
+            var response = await fetch(url, { cache: 'no-store' });
+            if (!response.ok) {
+              throw new Error('photo read failed: HTTP ' + response.status);
+            }
+            var blob = await response.blob();
+            var bitmap = null;
+            try {
+              bitmap = await createImageBitmap(blob);
+            } catch (e) {
+              throw new Error('photo decode failed');
+            }
+            if (!bitmap || !bitmap.width || !bitmap.height) {
+              throw new Error('photo decode failed');
+            }
+            var full = squareJpeg(bitmap, 640);
+            var thumb = squareJpeg(bitmap, 96);
+            try { if (bitmap.close) { bitmap.close(); } } catch (e) {}
+            return { full: full, thumb: thumb };
+          }
+
+          async function setGroupPhotoAction(cols, chat, url, requestId) {
+            try {
+              var profilePicThumb = groupProfilePicThumb(cols, chat);
+              if (!profilePicThumb) { throw new Error('group picture unavailable'); }
+              var jpegs = await photoJpegsFromUrl(url);
+              var action = requireMod('WAWebProfilePicThumbAction');
+              if (action && typeof action.setProfilePic === 'function') {
+                await action.setProfilePic({
+                  full: jpegs.full,
+                  thumb: jpegs.thumb,
+                  profilePicThumb: profilePicThumb
+                });
+              } else {
+                var bridge = requireMod('WAWebContactProfilePicThumbBridge');
+                if (!bridge || typeof bridge.sendSetPicture !== 'function') {
+                  throw new Error('photo update unavailable');
+                }
+                var result = await bridge.sendSetPicture(
+                  str(profilePicThumb.id) || str(chat.id),
+                  jpegs.thumb,
+                  jpegs.full
+                );
+                try {
+                  if (result) {
+                    profilePicThumb.set({ tag: result.tag, eurl: result.eurl });
+                  }
+                } catch (e) {}
+              }
+              post({
+                type: 'chat-action-result',
+                chatId: str(chat.id),
+                action: 'set_group_photo',
+                ok: true,
+                error: '',
+                requestId: requestId || '',
+                removedChatIds: [],
+                resultChatId: '',
+                resultName: ''
+              });
+              refreshGroupViews(cols, str(chat.id));
+            } catch (e) {
+              post({
+                type: 'chat-action-result',
+                chatId: str(chat && chat.id),
+                action: 'set_group_photo',
+                ok: false,
+                error: actionErrorText(e),
+                requestId: requestId || '',
+                removedChatIds: [],
+                resultChatId: '',
+                resultName: ''
+              });
+            }
+          }
+
+          async function deleteGroupPhotoAction(cols, chat) {
+            var profilePicThumb = groupProfilePicThumb(cols, chat);
+            if (!profilePicThumb) { throw new Error('group picture unavailable'); }
+            var action = requireMod('WAWebProfilePicThumbAction');
+            if (action && typeof action.deleteProfilePic === 'function') {
+              await action.deleteProfilePic({ profilePicThumb: profilePicThumb });
+              return;
+            }
+            var bridge = requireMod('WAWebContactProfilePicThumbBridge');
+            if (!bridge || typeof bridge.requestDeletePicture !== 'function') {
+              throw new Error('photo update unavailable');
+            }
+            await bridge.requestDeletePicture(
+              str(profilePicThumb.id) || str(chat.id)
+            );
+          }
+
+          function findChatByPhone(cols, digits, widStr) {
+            if (widStr) {
+              var direct = findChat(cols, widStr);
+              if (direct) { return direct; }
+            }
+            if (digits) {
+              var phoneChat = findChat(cols, digits + '@c.us');
+              if (phoneChat) { return phoneChat; }
+            }
+            try {
+              var arr = cols.Chat.getModelsArray() || [];
+              for (var i = 0; i < arr.length; i++) {
+                var ch = arr[i];
+                var id = str(ch && ch.id);
+                if (!id || id.slice(-11) === '@newsletter') { continue; }
+                if (widStr && id === widStr) { return ch; }
+                if (digits && id.slice(-5) === '@c.us' &&
+                    id.split('@')[0].replace(/\D/g, '') === digits) {
+                  return ch;
+                }
+                var contact = contactOf(cols, ch);
+                var phone = normalizedPhone(contact && contact.phoneNumber);
+                if (digits && phone &&
+                    phone.replace(/\D/g, '') === digits) {
+                  return ch;
+                }
+              }
+            } catch (e) {}
+            return null;
+          }
+
+          async function ensureChatForWid(cols, widStr, name) {
+            var target = str(widStr);
+            if (!target) { return null; }
+            var existing = findChat(cols, target);
+            if (existing) { return existing; }
+            var widObj = userWidFactory(target);
+            var arg = widObj || target;
+            var chat = null;
+            var createMod = requireMod('WAWebCreateChat');
+            if (createMod) {
+              try {
+                var cfn = typeof createMod === 'function' ? createMod :
+                  (typeof createMod.createChat === 'function'
+                    ? createMod.createChat :
+                    (typeof createMod.default === 'function'
+                      ? createMod.default : null));
+                if (cfn) {
+                  var created = await cfn(arg);
+                  if (created) {
+                    var createdId = str(created.id || created.__x_id) || target;
+                    chat = findChat(cols, createdId) || null;
+                  }
+                }
+              } catch (e) {}
+            }
+            if (!chat) {
+              var findMod = requireMod('WAWebFindChatAction');
+              if (findMod) {
+                try {
+                  var ffn = typeof findMod === 'function' ? findMod :
+                    (typeof findMod.findChat === 'function'
+                      ? findMod.findChat :
+                      (typeof findMod.default === 'function'
+                        ? findMod.default : null));
+                  if (ffn) {
+                    var found = await ffn(arg);
+                    if (found) {
+                      var foundId = str(found.id || found.__x_id) || target;
+                      chat = findChat(cols, foundId) || null;
+                    }
+                  }
+                } catch (e) {}
+              }
+            }
+            if (!chat) {
+              try {
+                if (cols.Chat && typeof cols.Chat.findOrCreateLatestChat === 'function') {
+                  var latest = await cols.Chat.findOrCreateLatestChat(arg);
+                  if (latest) {
+                    var latestId = str(latest.id || latest.__x_id);
+                    chat = (latestId && findChat(cols, latestId)) || latest;
+                  }
+                }
+              } catch (e) {}
+            }
+            if (!chat) {
+              try {
+                if (cols.Chat && typeof cols.Chat.findOrCreateChat === 'function') {
+                  var ensured = await cols.Chat.findOrCreateChat(arg);
+                  if (ensured) {
+                    var ensuredId = str(ensured.id || ensured.__x_id);
+                    chat = (ensuredId && findChat(cols, ensuredId)) || ensured;
+                  }
+                }
+              } catch (e) {}
+            }
+            if (!chat) {
+              try {
+                if (cols.Chat && typeof cols.Chat.gadd === 'function') {
+                  var data = { id: arg };
+                  if (name) { data.__x_name = name; }
+                  var added = cols.Chat.gadd(data);
+                  if (added) {
+                    var addedId = str(added.id || added.__x_id);
+                    chat = (addedId && findChat(cols, addedId)) || added;
+                  }
+                }
+              } catch (e) {}
+            }
+            if (chat) { return chat; }
+            return findChat(cols, target);
+          }
+
+          async function startChatAction(phone, mode, requestId) {
+            var startedMode = mode || 'chat';
+            function finish(ok, error, chatId, name, phoneOut) {
+              post({
+                type: 'start-chat-result',
+                requestId: requestId || '',
+                ok: !!ok,
+                error: error || '',
+                chatId: chatId || '',
+                name: name || '',
+                phone: phoneOut || '',
+                mode: startedMode
+              });
+            }
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var raw = String(phone == null ? '' : phone).trim();
+              var digits = '';
+              try {
+                var search = requireMod('WAWebPhoneNumberSearch');
+                if (search && typeof search.numberSearch === 'function') {
+                  digits = str(search.numberSearch(raw));
+                }
+              } catch (e) { digits = ''; }
+              if (!digits) { digits = raw.replace(/\D/g, ''); }
+              if (digits.length < 6 || digits.length > 15) {
+                throw new Error('Enter a valid phone number with country code');
+              }
+              var phoneOut = '+' + digits;
+              var widStr = '';
+              var chat = findChatByPhone(cols, digits, '');
+              var name = '';
+              if (chat) {
+                var existingContact = contactOf(cols, chat);
+                name = str(chat.name || chat.formattedTitle) ||
+                  str(existingContact && (
+                    existingContact.name || existingContact.shortName
+                  ));
+              } else {
+                var existsMod = requireMod('WAWebQueryExistsJob');
+                var queried = null;
+                if (existsMod) {
+                  try {
+                    if (typeof existsMod.queryPhoneExists === 'function') {
+                      queried = await existsMod.queryPhoneExists(phoneOut);
+                    } else if (typeof existsMod.queryPhoneExistsDeferred === 'function') {
+                      queried = await existsMod.queryPhoneExistsDeferred(phoneOut);
+                    } else if (typeof existsMod.queryExist === 'function') {
+                      queried = await existsMod.queryExist({
+                        type: 'phone', phone: phoneOut
+                      });
+                    }
+                  } catch (e) {
+                    throw new Error(
+                      'Lookup failed: ' + actionErrorText(e)
+                    );
+                  }
+                }
+                var res = queried && queried.result ? queried.result : queried;
+                if (res && typeof res !== 'object') { res = null; }
+                if (!res || (!res.wid && !res.id)) {
+                  var fallbackContact = null;
+                  try {
+                    if (cols.Contact && typeof cols.Contact.get === 'function') {
+                      fallbackContact = cols.Contact.get(digits + '@c.us');
+                    }
+                  } catch (e) {}
+                  if (fallbackContact) {
+                    res = {
+                      wid: str(fallbackContact.id) || (digits + '@c.us')
+                    };
+                  }
+                }
+                if (!res || (!res.wid && !res.id)) {
+                  throw new Error('No WhatsApp account found for ' + phoneOut);
+                }
+                widStr = str(res.wid || res.id) || (digits + '@c.us');
+                var foundChat = findChatByPhone(cols, digits, widStr);
+                if (foundChat) {
+                  chat = foundChat;
+                } else {
+                  chat = await ensureChatForWid(cols, widStr, '');
+                  if (!chat && widStr.slice(-4) !== '@c.us') {
+                    chat = await ensureChatForWid(cols, digits + '@c.us', '');
+                  }
+                }
+                if (chat) {
+                  var cc = contactOf(cols, chat);
+                  name = str(chat.name || chat.formattedTitle) ||
+                    str(cc && (cc.name || cc.shortName || cc.verifiedName)) || '';
+                }
+              }
+              var finalChatId = chat ? str(chat.id) : (widStr || (digits + '@c.us'));
+              if (!name) { name = phoneOut; }
+              try {
+                chatsSnapshot(cols);
+                chatListsSnapshot(cols);
+              } catch (e) {}
+              finish(true, '', finalChatId, name, phoneOut);
+            } catch (e) {
+              finish(
+                false,
+                actionErrorText(e),
+                '',
+                '',
+                String(phone == null ? '' : phone)
+              );
+            }
+          }
+
+          async function createGroupAction(subject, memberIdsCsv, requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var title = String(subject == null ? '' : subject).trim();
+              if (!title) { throw new Error('Group name is required'); }
+              var ids = parseMemberIdsCsv(memberIdsCsv);
+              if (!ids.length) { throw new Error('Add at least one member'); }
+              var me = meAccounts(cols);
+              var contacts = [];
+              var seen = {};
+              for (var i = 0; i < ids.length; i++) {
+                var jid = normalizeMemberJid(ids[i]);
+                if (!jid || seen[jid]) { continue; }
+                seen[jid] = true;
+                if (jid === me.pn || jid === me.lid) { continue; }
+                var baseContact = null;
+                try {
+                  if (cols.Contact && typeof cols.Contact.get === 'function') {
+                    baseContact = cols.Contact.get(jid);
+                  }
+                } catch (e) { baseContact = null; }
+                var wid = userWidFactory(jid);
+                if (!baseContact && !wid) { continue; }
+                var useContact = baseContact;
+                if (baseContact) {
+                  var hasWidField = false;
+                  try {
+                    hasWidField = !!(baseContact.lid || baseContact.phoneNumber);
+                  } catch (e) {}
+                  if (!hasWidField) {
+                    useContact = {
+                      id: baseContact.id || wid,
+                      name: str(baseContact.name) || str(baseContact.shortName) || ''
+                    };
+                    if (jid.slice(-4) === '@lid') {
+                      useContact.lid = wid;
+                    } else {
+                      useContact.phoneNumber = wid;
+                    }
+                  }
+                } else {
+                  useContact = { id: wid, name: '' };
+                  if (jid.slice(-4) === '@lid') {
+                    useContact.lid = wid;
+                  } else {
+                    useContact.phoneNumber = wid;
+                  }
+                }
+                if (useContact) { contacts.push(useContact); }
+              }
+              if (!contacts.length) {
+                throw new Error('Add at least one member');
+              }
+              var job = requireMod('WAWebGroupCreateJob');
+              if (!job || typeof job.createGroup !== 'function') {
+                throw new Error('group creation unavailable');
+              }
+              var groupArgs = {
+                title: title,
+                announce: false,
+                memberAddMode: false,
+                memberLinkMode: false,
+                memberShareGroupHistoryMode: false,
+                membershipApprovalMode: false,
+                restrict: false,
+                parentGroupId: undefined,
+                ephemeralDuration: 0,
+                membershipForm: null
+              };
+              var created = await job.createGroup(groupArgs, contacts, []);
+              var groupId = '';
+              if (created) {
+                if (created.wid) { groupId = str(created.wid); }
+                else if (created.id) { groupId = str(created.id); }
+                else if (created.__x_id) { groupId = str(created.__x_id); }
+              }
+              if (!groupId) { throw new Error('group id missing'); }
+              var createdName = str(created && created.subject) || title;
+              post({
+                type: 'chat-action-result',
+                chatId: groupId,
+                action: 'create_group',
+                ok: true,
+                error: '',
+                requestId: requestId || '',
+                removedChatIds: [],
+                resultChatId: groupId,
+                resultName: createdName
+              });
+              refreshGroupViews(cols, '');
+            } catch (e) {
+              post({
+                type: 'chat-action-result',
+                chatId: '',
+                action: 'create_group',
+                ok: false,
+                error: actionErrorText(e),
+                requestId: requestId || '',
+                removedChatIds: [],
+                resultChatId: '',
+                resultName: ''
+              });
+            }
+          }
+
+          async function chatAction(action, chatId, requestId, memberIds, subject, description) {
             var cols = window.__WAVI_COLS__;
             var removedIds = [];
+            var resultChatId = '';
+            var resultName = '';
+            var refreshDetail = false;
             try {
               if (!cols) { throw new Error('store not ready'); }
               var chat = findChat(cols, chatId);
@@ -3246,6 +4095,42 @@ internal object StoreScript {
                 removedIds = await deleteCommunityAction(
                   cols, chat, groupMetadataOf(chat)
                 );
+              } else if (action === 'add_members') {
+                var addChat = requireGroupChat(cols, chatId);
+                await addGroupMembersAction(
+                  cols, addChat, parseMemberIdsCsv(memberIds)
+                );
+                refreshDetail = true;
+              } else if (action === 'remove_member') {
+                var removeChat = requireGroupChat(cols, chatId);
+                await removeGroupMembersAction(
+                  cols, removeChat, parseMemberIdsCsv(memberIds)
+                );
+                refreshDetail = true;
+              } else if (action === 'promote_member') {
+                var promoteChat = requireGroupChat(cols, chatId);
+                await promoteGroupMembersAction(
+                  cols, promoteChat, parseMemberIdsCsv(memberIds)
+                );
+                refreshDetail = true;
+              } else if (action === 'demote_member') {
+                var demoteChat = requireGroupChat(cols, chatId);
+                await demoteGroupMembersAction(
+                  cols, demoteChat, parseMemberIdsCsv(memberIds)
+                );
+                refreshDetail = true;
+              } else if (action === 'set_subject') {
+                var subjectChat = requireGroupChat(cols, chatId);
+                await setGroupSubjectAction(cols, subjectChat, subject);
+                refreshDetail = true;
+              } else if (action === 'set_description') {
+                var descChat = requireGroupChat(cols, chatId);
+                await setGroupDescriptionAction(cols, descChat, description);
+                refreshDetail = true;
+              } else if (action === 'delete_group_photo') {
+                var photoChat = requireGroupChat(cols, chatId);
+                await deleteGroupPhotoAction(cols, photoChat);
+                refreshDetail = true;
               } else {
                 throw new Error('unsupported action');
               }
@@ -3256,20 +4141,28 @@ internal object StoreScript {
                 ok: true,
                 error: '',
                 requestId: requestId || '',
-                removedChatIds: removedIds || []
+                removedChatIds: removedIds || [],
+                resultChatId: resultChatId || '',
+                resultName: resultName || ''
               });
-              setTimeout(function () {
-                try { chatsSnapshot(cols); } catch (e) {}
-              }, 700);
+              if (refreshDetail) {
+                refreshGroupViews(cols, str(chatId));
+              } else {
+                setTimeout(function () {
+                  try { chatsSnapshot(cols); } catch (e) {}
+                }, 700);
+              }
             } catch (e) {
               post({
                 type: 'chat-action-result',
                 chatId: str(chatId),
                 action: action,
                 ok: false,
-                error: sendErrorText(e),
+                error: actionErrorText(e),
                 requestId: requestId || '',
-                removedChatIds: removedIds || []
+                removedChatIds: removedIds || [],
+                resultChatId: resultChatId || '',
+                resultName: resultName || ''
               });
             }
           }
@@ -3299,6 +4192,7 @@ internal object StoreScript {
               try { pollCallState(); } catch (e) {}
             }, 1000);
             chatsSnapshot(cols);
+            try { chatListsSnapshot(cols); } catch (e) {}
             statusesSnapshot(cols);
             try { profileSnapshot(); } catch (e) {}
             [1500, 5000, 12000, 25000, 60000].forEach(function (delay) {
@@ -3333,6 +4227,7 @@ internal object StoreScript {
               pending = setTimeout(function () {
                 pending = null;
                 chatsSnapshot(cols);
+                try { chatListsSnapshot(cols); } catch (e) {}
               }, 5000);
             }
 
@@ -3348,6 +4243,20 @@ internal object StoreScript {
             try { cols.Chat.on('change', scheduleChats); } catch (e) {}
             try { cols.Chat.on('add', scheduleChats); } catch (e) {}
             try { cols.Chat.on('remove', scheduleChats); } catch (e) {}
+            try {
+              if (cols.Label && cols.Label.on) {
+                cols.Label.on('change', scheduleChats);
+                cols.Label.on('add', scheduleChats);
+                cols.Label.on('remove', scheduleChats);
+              }
+            } catch (e) {}
+            try {
+              if (cols.FavoriteCollection && cols.FavoriteCollection.on) {
+                cols.FavoriteCollection.on('change', scheduleChats);
+                cols.FavoriteCollection.on('add', scheduleChats);
+                cols.FavoriteCollection.on('remove', scheduleChats);
+              }
+            } catch (e) {}
             var newsletterBound = false;
             function bindNewsletters() {
               if (newsletterBound) { return true; }
@@ -3422,7 +4331,10 @@ internal object StoreScript {
               }
             } catch (e) {}
 
-            setInterval(function () { chatsSnapshot(cols); }, 60000);
+            setInterval(function () {
+              chatsSnapshot(cols);
+              try { chatListsSnapshot(cols); } catch (e) {}
+            }, 60000);
             setInterval(function () { statusesSnapshot(cols); }, 30000);
           }
 
@@ -3585,16 +4497,81 @@ internal object StoreScript {
             });
           };
 
-          window.__WAVI_CHAT_ACTION__ = function (action, chatId, requestId) {
-            chatAction(action, chatId, requestId).catch(function (e) {
+          window.__WAVI_CHAT_LISTS__ = function () {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (cols) { chatListsSnapshot(cols); }
+            } catch (e) {}
+          };
+
+          window.__WAVI_CHAT_ACTION__ = function (
+            action, chatId, requestId, memberIds, subject, description
+          ) {
+            chatAction(
+              action, chatId, requestId, memberIds, subject, description
+            ).catch(function (e) {
               post({
                 type: 'chat-action-result',
-                chatId: chatId,
+                chatId: chatId || '',
                 action: action,
                 ok: false,
-                error: sendErrorText(e),
+                error: actionErrorText(e),
                 requestId: requestId || '',
-                removedChatIds: []
+                removedChatIds: [],
+                resultChatId: '',
+                resultName: ''
+              });
+            });
+          };
+
+          window.__WAVI_GROUP_SET_PHOTO__ = function (url, chatId, requestId) {
+            try {
+              var cols = window.__WAVI_COLS__;
+              if (!cols) { throw new Error('store not ready'); }
+              var chat = requireGroupChat(cols, chatId);
+              setGroupPhotoAction(cols, chat, url, requestId);
+            } catch (e) {
+              post({
+                type: 'chat-action-result',
+                chatId: chatId || '',
+                action: 'set_group_photo',
+                ok: false,
+                error: actionErrorText(e),
+                requestId: requestId || '',
+                removedChatIds: [],
+                resultChatId: '',
+                resultName: ''
+              });
+            }
+          };
+
+          window.__WAVI_START_CHAT__ = function (phone, mode, requestId) {
+            startChatAction(phone, mode, requestId).catch(function (e) {
+              post({
+                type: 'start-chat-result',
+                requestId: requestId || '',
+                ok: false,
+                error: actionErrorText(e),
+                chatId: '',
+                name: '',
+                phone: String(phone == null ? '' : phone),
+                mode: mode || 'chat'
+              });
+            });
+          };
+
+          window.__WAVI_CREATE_GROUP__ = function (subject, memberIds, requestId) {
+            createGroupAction(subject, memberIds, requestId).catch(function (e) {
+              post({
+                type: 'chat-action-result',
+                chatId: '',
+                action: 'create_group',
+                ok: false,
+                error: actionErrorText(e),
+                requestId: requestId || '',
+                removedChatIds: [],
+                resultChatId: '',
+                resultName: ''
               });
             });
           };

@@ -7,6 +7,7 @@ import android.net.Uri
 import com.ahamviraj.whatsapp.core.WaviContract
 import com.ahamviraj.whatsapp.core.db.CallEntity
 import com.ahamviraj.whatsapp.core.db.ChatEntity
+import com.ahamviraj.whatsapp.core.db.ChatListEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
 import com.ahamviraj.whatsapp.core.db.SearchResultKind
@@ -36,6 +37,9 @@ class ChatRepository(context: Context) {
 
     fun observeCalls(): Flow<List<CallEntity>> =
         observe(WaviContract.callsUri()) { queryCalls() }
+
+    fun observeChatLists(): Flow<List<ChatListEntity>> =
+        observe(WaviContract.chatListsUri()) { queryChatLists() }
 
     fun observeMessages(
         chatId: String,
@@ -111,6 +115,16 @@ class ChatRepository(context: Context) {
         }
     }
 
+    private fun queryChatLists(): List<ChatListEntity> {
+        val cursor = resolver.query(WaviContract.chatListsUri(), null, null, null, null)
+            ?: return emptyList()
+        return cursor.use { c ->
+            buildList {
+                while (c.moveToNext()) add(c.toChatList())
+            }
+        }
+    }
+
     private fun queryMessages(uri: Uri): List<MessageEntity> {
         val cursor = resolver.query(uri, null, null, null, null) ?: return emptyList()
         return cursor.use { c ->
@@ -137,7 +151,22 @@ class ChatRepository(context: Context) {
         phoneNumber = getString(getColumnIndexOrThrow("phoneNumber")).orEmpty(),
         about = getString(getColumnIndexOrThrow("about")).orEmpty(),
         isChannel = getInt(getColumnIndexOrThrow("isChannel")) != 0,
-        isCommunity = getInt(getColumnIndexOrThrow("isCommunity")) != 0
+        isCommunity = getInt(getColumnIndexOrThrow("isCommunity")) != 0,
+        labels = getString(getColumnIndexOrThrow("labels")).orEmpty(),
+        isFavorite = getInt(getColumnIndexOrThrow("isFavorite")) != 0
+    )
+
+    private fun Cursor.toChatList(): ChatListEntity = ChatListEntity(
+        id = getString(getColumnIndexOrThrow("id")),
+        name = getString(getColumnIndexOrThrow("name")).orEmpty(),
+        colorIndex = getInt(getColumnIndexOrThrow("colorIndex")),
+        count = getInt(getColumnIndexOrThrow("count")),
+        chatCount = getInt(getColumnIndexOrThrow("chatCount")),
+        orderIndex = getInt(getColumnIndexOrThrow("orderIndex")),
+        isActive = getInt(getColumnIndexOrThrow("isActive")) != 0,
+        type = getInt(getColumnIndexOrThrow("type")),
+        isImmutable = getInt(getColumnIndexOrThrow("isImmutable")) != 0,
+        updatedAt = getLong(getColumnIndexOrThrow("updatedAt"))
     )
 
     private fun Cursor.toStatus(): StatusEntity = StatusEntity(

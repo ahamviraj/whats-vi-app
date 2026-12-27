@@ -204,6 +204,121 @@ class StoreEventParserTest {
     }
 
     @Test
+    fun parseChats_readsLabelsAndFavoriteFlag() {
+        val chats = StoreEventParser.parseChats(
+            JSONArray(
+                """
+                [
+                  {"id":"chat-1","labels":["6","7","6"],"isFavorite":true},
+                  {"id":"chat-2","labels":"8, 9, ,8"}
+                ]
+                """.trimIndent()
+            ),
+            now = 500L
+        )
+
+        assertEquals(2, chats.size)
+        assertEquals("6,7", chats[0].labels)
+        assertTrue(chats[0].isFavorite)
+        assertEquals("8,9", chats[1].labels)
+        assertFalse(chats[1].isFavorite)
+    }
+
+    @Test
+    fun parseChatLists_readsListsAndAppliesDefaults() {
+        val lists = StoreEventParser.parseChatLists(
+            JSONObject(
+                """
+                {
+                  "type": "chat-lists",
+                  "data": [
+                    {"id":"1","name":"Unread","colorIndex":0,"count":4,
+                     "orderIndex":2,"isActive":true,"type":1,"isImmutable":true},
+                    {"id":"6","name":"Friends","orderIndex":6,"type":5},
+                    {"id":"","name":"ignored"},
+                    {"id":"7"}
+                  ]
+                }
+                """.trimIndent()
+            ),
+            now = 700L
+        )
+
+        assertEquals(3, lists.size)
+        val unread = lists[0]
+        assertEquals("1", unread.id)
+        assertEquals("Unread", unread.name)
+        assertEquals(4, unread.count)
+        assertEquals(2, unread.orderIndex)
+        assertTrue(unread.isActive)
+        assertEquals(1, unread.type)
+        assertTrue(unread.isImmutable)
+        assertEquals(700L, unread.updatedAt)
+        assertEquals("Friends", lists[1].name)
+        assertEquals("7", lists[2].id)
+        assertEquals("7", lists[2].name)
+        assertTrue(lists[2].isActive)
+        assertEquals(5, lists[2].type)
+        assertTrue(StoreEventParser.parseChatLists(JSONObject("{}")).isEmpty())
+    }
+
+    @Test
+    fun parseStartChat_readsResultAndDefaultsMode() {
+        val result = StoreEventParser.parseStartChat(
+            JSONObject(
+                """
+                {
+                  "type": "start-chat-result",
+                  "requestId": "req-start",
+                  "ok": true,
+                  "error": "",
+                  "chatId": "123@c.us",
+                  "name": "Alice",
+                  "phone": "+123",
+                  "mode": "call"
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("req-start", result.requestId)
+        assertTrue(result.ok)
+        assertEquals("123@c.us", result.chatId)
+        assertEquals("Alice", result.name)
+        assertEquals("+123", result.phone)
+        assertEquals("call", result.mode)
+
+        val defaults = StoreEventParser.parseStartChat(
+            JSONObject("""{"ok":false,"error":"not on WhatsApp"}""")
+        )
+        assertFalse(defaults.ok)
+        assertEquals("not on WhatsApp", defaults.error)
+        assertEquals("chat", defaults.mode)
+    }
+
+    @Test
+    fun parseChatActionResult_readsCreatedGroupFields() {
+        val created = StoreEventParser.parseChatActionResult(
+            JSONObject(
+                """
+                {
+                  "chatId": "",
+                  "action": "create_group",
+                  "ok": true,
+                  "requestId": "req-new",
+                  "resultChatId": "g9@g.us",
+                  "resultName": "Weekend"
+                }
+                """.trimIndent()
+            )
+        )
+        assertTrue(created.ok)
+        assertEquals("create_group", created.action)
+        assertEquals("g9@g.us", created.resultChatId)
+        assertEquals("Weekend", created.resultName)
+        assertEquals("req-new", created.requestId)
+    }
+
+    @Test
     fun parseCalls_skipsBlankIdsAndClampsDuration() {
         val calls = StoreEventParser.parseCalls(
             JSONArray(

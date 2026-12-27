@@ -1,7 +1,9 @@
 package com.ahamviraj.whatsapp.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +58,8 @@ internal fun CommunityTabScreen(
     groups: List<ChatEntity>,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (ChatEntity) -> Unit,
-    onDelete: (ChatEntity) -> Unit
+    onDelete: (ChatEntity) -> Unit,
+    onLongClick: (ChatEntity) -> Unit = {}
 ) {
     val sorted = remember(groups) {
         groups.sortedWith(
@@ -108,7 +111,8 @@ internal fun CommunityTabScreen(
                         group = group,
                         onClick = { onOpenChat(group.id) },
                         onOpenProfile = { onOpenProfile(group) },
-                        onDelete = { onDelete(group) }
+                        onDelete = { onDelete(group) },
+                        onLongClick = { onLongClick(group) }
                     )
                 }
             }
@@ -116,12 +120,14 @@ internal fun CommunityTabScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CommunityCard(
     group: ChatEntity,
     onClick: () -> Unit,
     onOpenProfile: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val name = group.name.ifBlank { group.id }
     val preview = remember(group.lastMessageText) {
@@ -129,8 +135,10 @@ private fun CommunityCard(
     }
     val description = group.about.ifBlank { preview }
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(20.dp),
         color = Card,
         border = BorderStroke(1.dp, Line),
@@ -226,7 +234,8 @@ internal fun ChannelsTabScreen(
     channels: List<ChatEntity>,
     onOpenChat: (String) -> Unit,
     onOpenProfile: (ChatEntity) -> Unit,
-    onDelete: (ChatEntity) -> Unit
+    onDelete: (ChatEntity) -> Unit,
+    onLongClick: (ChatEntity) -> Unit = {}
 ) {
     val sorted = remember(channels) {
         channels.sortedWith(
@@ -278,7 +287,8 @@ internal fun ChannelsTabScreen(
                         channel = channel,
                         onClick = { onOpenChat(channel.id) },
                         onOpenProfile = { onOpenProfile(channel) },
-                        onDelete = { onDelete(channel) }
+                        onDelete = { onDelete(channel) },
+                        onLongClick = { onLongClick(channel) }
                     )
                 }
             }
@@ -286,12 +296,14 @@ internal fun ChannelsTabScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelCard(
     channel: ChatEntity,
     onClick: () -> Unit,
     onOpenProfile: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val name = channel.name.ifBlank { channel.id }
     val preview = remember(channel.lastMessageText) {
@@ -299,8 +311,10 @@ private fun ChannelCard(
     }
     val description = channel.about.ifBlank { preview }
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(20.dp),
         color = Card,
         border = BorderStroke(1.dp, Line),

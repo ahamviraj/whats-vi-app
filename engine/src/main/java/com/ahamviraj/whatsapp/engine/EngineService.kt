@@ -31,6 +31,7 @@ import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
 import com.ahamviraj.whatsapp.core.ipc.ChatDetail
 import com.ahamviraj.whatsapp.core.ipc.ChatDetailCodec
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
+import com.ahamviraj.whatsapp.core.ipc.StartChatResult
 import com.ahamviraj.whatsapp.core.ipc.UserProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -478,18 +479,127 @@ class EngineService : Service() {
                     val chatId = msg.data.getString(EngineIpc.KEY_CHAT_ID).orEmpty()
                     val action = msg.data.getString(EngineIpc.KEY_ACTION).orEmpty()
                     val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    val memberIds = msg.data.getString(EngineIpc.KEY_MEMBER_IDS).orEmpty()
+                    val subject = msg.data.getString(EngineIpc.KEY_SUBJECT).orEmpty()
+                    val description = msg.data.getString(EngineIpc.KEY_DESCRIPTION).orEmpty()
+                    val memberAction = action == EngineIpc.CHAT_ACTION_ADD_MEMBERS ||
+                        action == EngineIpc.CHAT_ACTION_REMOVE_MEMBER ||
+                        action == EngineIpc.CHAT_ACTION_PROMOTE_MEMBER ||
+                        action == EngineIpc.CHAT_ACTION_DEMOTE_MEMBER
                     when {
-                        chatId.isBlank() || !EngineIpc.isChatAction(action) ->
+                        chatId.isBlank() ||
+                            !EngineIpc.isChatAction(action) ||
+                            action == EngineIpc.CHAT_ACTION_CREATE_GROUP ->
                             broadcastChatActionResult(
                                 chatId, action, false, "invalid action", requestId
+                            )
+                        memberAction && memberIds.isBlank() ->
+                            broadcastChatActionResult(
+                                chatId, action, false, "member required", requestId
                             )
                         !storeReady ->
                             broadcastChatActionResult(
                                 chatId, action, false, "engine not ready", requestId
                             )
-                        !engine.chatAction(action, chatId, requestId) ->
+                        action == EngineIpc.CHAT_ACTION_SET_GROUP_PHOTO -> {
+                            val file = File(
+                                msg.data.getString(EngineIpc.KEY_FILE_PATH).orEmpty()
+                            )
+                            if (!file.isFile || file.length() <= 0L) {
+                                broadcastChatActionResult(
+                                    chatId, action, false, "photo file not found", requestId
+                                )
+                            } else if (!engine.setGroupPhoto(chatId, file, requestId)) {
+                                broadcastChatActionResult(
+                                    chatId, action, false, "engine unavailable", requestId
+                                )
+                            }
+                        }
+                        !engine.chatAction(
+                            action,
+                            chatId,
+                            requestId,
+                            memberIds,
+                            subject,
+                            description
+                        ) -> broadcastChatActionResult(
+                            chatId, action, false, "engine unavailable", requestId
+                        )
+                    }
+                }
+                EngineIpc.MSG_CHAT_LIST_REFRESH -> {
+                    if (storeReady) engine.requestChatLists()
+                }
+                EngineIpc.MSG_START_CHAT -> {
+                    val phone = msg.data.getString(EngineIpc.KEY_PHONE).orEmpty().trim()
+                    val mode = msg.data.getString(EngineIpc.KEY_START_MODE)
+                        .orEmpty()
+                        .ifBlank { EngineIpc.START_MODE_CHAT }
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    when {
+                        phone.isBlank() -> broadcastStartChatResult(
+                            StartChatResult(
+                                requestId = requestId,
+                                ok = false,
+                                error = "Enter a phone number",
+                                phone = phone,
+                                mode = mode
+                            )
+                        )
+                        !storeReady -> broadcastStartChatResult(
+                            StartChatResult(
+                                requestId = requestId,
+                                ok = false,
+                                error = "engine not ready",
+                                phone = phone,
+                                mode = mode
+                            )
+                        )
+                        !engine.startChat(phone, mode, requestId) ->
+                            broadcastStartChatResult(
+                                StartChatResult(
+                                    requestId = requestId,
+                                    ok = false,
+                                    error = "engine unavailable",
+                                    phone = phone,
+                                    mode = mode
+                                )
+                            )
+                    }
+                }
+                EngineIpc.MSG_CREATE_GROUP -> {
+                    val subject = msg.data.getString(EngineIpc.KEY_SUBJECT).orEmpty().trim()
+                    val memberIds = msg.data.getString(EngineIpc.KEY_MEMBER_IDS).orEmpty().trim()
+                    val requestId = msg.data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                    when {
+                        subject.isBlank() -> broadcastChatActionResult(
+                            "",
+                            EngineIpc.CHAT_ACTION_CREATE_GROUP,
+                            false,
+                            "Group name is required",
+                            requestId
+                        )
+                        memberIds.isBlank() -> broadcastChatActionResult(
+                            "",
+                            EngineIpc.CHAT_ACTION_CREATE_GROUP,
+                            false,
+                            "Add at least one member",
+                            requestId
+                        )
+                        !storeReady -> broadcastChatActionResult(
+                            "",
+                            EngineIpc.CHAT_ACTION_CREATE_GROUP,
+                            false,
+                            "engine not ready",
+                            requestId
+                        )
+                        !engine.createGroup(subject, memberIds, requestId) ->
                             broadcastChatActionResult(
-                                chatId, action, false, "engine unavailable", requestId
+                                "",
+                                EngineIpc.CHAT_ACTION_CREATE_GROUP,
+                                false,
+                                "engine unavailable",
+                                requestId
                             )
                     }
                 }
@@ -660,8 +770,18 @@ class EngineService : Service() {
                         notificationsEnabledAt = System.currentTimeMillis() / 1000
                         lastError = ""
                         Log.i(TAG, "Store ready")
-                        callForegroundHandler.post { engine.requestProfile() }
+                        callForegroundHandler.post {
+                            engine.requestProfile()
+                            engine.requestChatLists()
+                        }
                         publishStats()
+                    }
+                    "chat-lists" -> {
+                        val lists = StoreEventParser.parseChatLists(obj)
+                        db.chatListDao().clear()
+                        if (lists.isNotEmpty()) db.chatListDao().upsertAll(lists)
+                        WaviContentProvider.notifyChatLists(applicationContext)
+                        Log.i(TAG, "Chat lists snapshot: ${lists.size}")
                     }
                     "chats" -> {
                         val chats = StoreEventParser.parseChats(obj.optJSONArray("data"))
@@ -820,7 +940,28 @@ class EngineService : Service() {
                             result.action,
                             result.ok,
                             result.error,
-                            result.requestId
+                            result.requestId,
+                            result.resultChatId,
+                            result.resultName
+                        )
+                    }
+                    "start-chat-result" -> {
+                        val result = StoreEventParser.parseStartChat(obj)
+                        Log.i(
+                            TAG,
+                            "Start chat ok=${result.ok} chat=${result.chatId}" +
+                                if (result.ok) "" else " error=${result.error}"
+                        )
+                        broadcastStartChatResult(
+                            StartChatResult(
+                                requestId = result.requestId,
+                                ok = result.ok,
+                                error = result.error,
+                                chatId = result.chatId,
+                                name = result.name,
+                                phone = result.phone,
+                                mode = result.mode
+                            )
                         )
                     }
                     "send-result" -> {
@@ -1148,7 +1289,9 @@ class EngineService : Service() {
         action: String,
         ok: Boolean,
         error: String,
-        requestId: String
+        requestId: String,
+        resultChatId: String = "",
+        resultName: String = ""
     ) {
         clients.forEach { client ->
             val msg = Message.obtain(null, EngineIpc.MSG_CHAT_ACTION_RESULT)
@@ -1158,12 +1301,35 @@ class EngineService : Service() {
                 putBoolean(EngineIpc.KEY_OK, ok)
                 putString(EngineIpc.KEY_ERROR, error)
                 putString(EngineIpc.KEY_REQUEST_ID, requestId)
+                putString(EngineIpc.KEY_RESULT_CHAT_ID, resultChatId)
+                putString(EngineIpc.KEY_RESULT_NAME, resultName)
             }
             try {
                 client.send(msg)
             } catch (e: RemoteException) {
                 clients.remove(client)
                 Log.w(TAG, "Dropping chat-action client: ${e.message}")
+            }
+        }
+    }
+
+    private fun broadcastStartChatResult(result: StartChatResult) {
+        clients.forEach { client ->
+            val msg = Message.obtain(null, EngineIpc.MSG_START_CHAT_RESULT)
+            msg.data = Bundle().apply {
+                putString(EngineIpc.KEY_REQUEST_ID, result.requestId)
+                putBoolean(EngineIpc.KEY_OK, result.ok)
+                putString(EngineIpc.KEY_ERROR, result.error)
+                putString(EngineIpc.KEY_CHAT_ID, result.chatId)
+                putString(EngineIpc.KEY_RESULT_NAME, result.name)
+                putString(EngineIpc.KEY_PHONE, result.phone)
+                putString(EngineIpc.KEY_START_MODE, result.mode)
+            }
+            try {
+                client.send(msg)
+            } catch (e: RemoteException) {
+                clients.remove(client)
+                Log.w(TAG, "Dropping start-chat client: ${e.message}")
             }
         }
     }
@@ -1186,6 +1352,7 @@ class EngineService : Service() {
                     db.messageDao().clear()
                     db.statusDao().clear()
                     db.callDao().clear()
+                    db.chatListDao().clear()
                 } catch (t: Throwable) {
                     Log.w(TAG, "Failed to clear cache on logout", t)
                 }
@@ -1214,6 +1381,7 @@ class EngineService : Service() {
                     WaviContentProvider.notifyChats(applicationContext)
                     WaviContentProvider.notifyStatuses(applicationContext)
                     WaviContentProvider.notifyCalls(applicationContext)
+                    WaviContentProvider.notifyChatLists(applicationContext)
                     broadcastProfile()
                     broadcastState()
                     broadcastQr()

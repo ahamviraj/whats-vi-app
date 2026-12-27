@@ -326,6 +326,78 @@ class WaviDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration8To9AddsChatListTableAndChatColumns() {
+        val dbName = createLegacyDatabase(version = 3) { db ->
+            insertV3Chat(db, id = "chat-8-9", name = "Judy", avatarUrl = "preview.png")
+        }
+
+        val helper = openLegacySupportDatabase(dbName, version = 8)
+        try {
+            val db = helper.writableDatabase
+            WaviDatabase.MIGRATION_8_9.migrate(db)
+
+            db.query(
+                "SELECT labels, isFavorite FROM chats WHERE id = 'chat-8-9'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("", cursor.getString(0))
+                assertEquals(0, cursor.getInt(1))
+            }
+            db.execSQL(
+                "INSERT INTO chat_lists (id, name, colorIndex, count, chatCount, " +
+                    "orderIndex, isActive, type, isImmutable, updatedAt) " +
+                    "VALUES ('6', 'Friends', 1, 2, 3, 6, 1, 5, 0, 1700000000000)"
+            )
+            db.query(
+                "SELECT name, type, isActive FROM chat_lists WHERE id = '6'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Friends", cursor.getString(0))
+                assertEquals(5, cursor.getInt(1))
+                assertEquals(1, cursor.getInt(2))
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
+    @Test
+    fun openLegacyDatabaseAtVersion9_preservesChatsAndSupportsChatLists() {
+        val dbName = createLegacyDatabase(version = 1) { db ->
+            insertBaseChat(db, id = "chat-1-9", name = "Alice")
+        }
+
+        val database = openCurrentDatabase(dbName)
+
+        runBlocking {
+            val chat = database.chatDao().get("chat-1-9")!!
+            assertEquals("Alice", chat.name)
+            assertEquals("", chat.labels)
+            assertEquals(false, chat.isFavorite)
+
+            val lists = listOf(
+                ChatListEntity(
+                    id = "2",
+                    name = "Favorites",
+                    orderIndex = 1,
+                    type = 3,
+                    isImmutable = true
+                ),
+                ChatListEntity(
+                    id = "6",
+                    name = "Friends",
+                    orderIndex = 6,
+                    type = 5
+                )
+            )
+            database.chatListDao().upsertAll(lists)
+            assertEquals(listOf("2", "6"), database.chatListDao().getAll().map { it.id })
+            database.chatListDao().clear()
+            assertTrue(database.chatListDao().getAll().isEmpty())
+        }
+    }
+
     private fun sampleStatus(id: String): StatusEntity = StatusEntity(
         id = id,
         name = "Status $id",
@@ -344,7 +416,7 @@ class WaviDatabaseMigrationTest {
             WaviDatabase::class.java,
             dbName
         )
-            .addMigrations(*WaviDatabase.MIGRATIONS_1_8)
+            .addMigrations(*WaviDatabase.MIGRATIONS_1_9)
             .allowMainThreadQueries()
             .build()
         openDatabases += database

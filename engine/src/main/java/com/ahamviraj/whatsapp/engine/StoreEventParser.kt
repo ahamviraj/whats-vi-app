@@ -2,6 +2,7 @@ package com.ahamviraj.whatsapp.engine
 
 import com.ahamviraj.whatsapp.core.db.CallEntity
 import com.ahamviraj.whatsapp.core.db.ChatEntity
+import com.ahamviraj.whatsapp.core.db.ChatListEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.ipc.CallStateInfo
@@ -80,7 +81,19 @@ internal object StoreEventParser {
         val ok: Boolean,
         val error: String,
         val requestId: String,
-        val removedChatIds: List<String>
+        val removedChatIds: List<String>,
+        val resultChatId: String = "",
+        val resultName: String = ""
+    )
+
+    data class StartChatEvent(
+        val requestId: String,
+        val ok: Boolean,
+        val error: String,
+        val chatId: String,
+        val name: String,
+        val phone: String,
+        val mode: String
     )
 
     data class ChatDetailEvent(
@@ -195,9 +208,21 @@ internal object StoreEventParser {
             ok = obj.optBoolean("ok"),
             error = obj.optString("error"),
             requestId = obj.optString("requestId"),
-            removedChatIds = removed.distinct()
+            removedChatIds = removed.distinct(),
+            resultChatId = obj.optString("resultChatId"),
+            resultName = obj.optString("resultName")
         )
     }
+
+    fun parseStartChat(obj: JSONObject): StartChatEvent = StartChatEvent(
+        requestId = obj.optString("requestId"),
+        ok = obj.optBoolean("ok"),
+        error = obj.optString("error"),
+        chatId = obj.optString("chatId"),
+        name = obj.optString("name"),
+        phone = obj.optString("phone"),
+        mode = obj.optString("mode", "chat")
+    )
 
     fun parseChatDetailEvent(obj: JSONObject): ChatDetailEvent {
         val data = obj.optJSONObject("data")
@@ -235,7 +260,59 @@ internal object StoreEventParser {
                         phoneNumber = o.optString("phoneNumber"),
                         about = o.optString("about"),
                         isChannel = o.optBoolean("isChannel"),
-                        isCommunity = o.optBoolean("isCommunity")
+                        isCommunity = o.optBoolean("isCommunity"),
+                        labels = parseLabelIds(o),
+                        isFavorite = o.optBoolean("isFavorite")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseLabelIds(o: JSONObject): String {
+        val array = o.optJSONArray("labels")
+        if (array != null) {
+            return buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.opt(i)
+                    val value = when (item) {
+                        is JSONObject -> item.optString("id")
+                        else -> item?.toString().orEmpty()
+                    }.trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }.distinct().joinToString(",")
+        }
+        return o.optString("labels")
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(",")
+    }
+
+    fun parseChatLists(
+        root: JSONObject,
+        now: Long = System.currentTimeMillis()
+    ): List<ChatListEntity> {
+        val array = root.optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                if (id.isBlank()) continue
+                add(
+                    ChatListEntity(
+                        id = id,
+                        name = o.optString("name").ifBlank { id },
+                        colorIndex = o.optInt("colorIndex"),
+                        count = o.optInt("count"),
+                        chatCount = o.optInt("chatCount"),
+                        orderIndex = o.optInt("orderIndex", i),
+                        isActive = o.optBoolean("isActive", true),
+                        type = o.optInt("type", 5),
+                        isImmutable = o.optBoolean("isImmutable"),
+                        updatedAt = now
                     )
                 )
             }

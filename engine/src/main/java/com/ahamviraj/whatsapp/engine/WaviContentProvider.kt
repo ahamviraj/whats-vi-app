@@ -10,6 +10,7 @@ import android.net.Uri
 import com.ahamviraj.whatsapp.core.WaviContract
 import com.ahamviraj.whatsapp.core.db.CallEntity
 import com.ahamviraj.whatsapp.core.db.ChatEntity
+import com.ahamviraj.whatsapp.core.db.ChatListEntity
 import com.ahamviraj.whatsapp.core.db.MessageEntity
 import com.ahamviraj.whatsapp.core.db.SearchResult
 import com.ahamviraj.whatsapp.core.db.SearchResultKind
@@ -35,6 +36,7 @@ class WaviContentProvider : ContentProvider() {
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATS, MATCH_STATS)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_STATUSES, MATCH_STATUSES)
         addURI(WaviContract.AUTHORITY, WaviContract.PATH_CALLS, MATCH_CALLS)
+        addURI(WaviContract.AUTHORITY, WaviContract.PATH_CHAT_LISTS, MATCH_CHAT_LISTS)
     }
 
     override fun onCreate(): Boolean = true
@@ -72,6 +74,7 @@ class WaviContentProvider : ContentProvider() {
         )
         MATCH_STATUSES -> statusesCursor(runBlocking { db.statusDao().getAll() })
         MATCH_CALLS -> callsCursor(runBlocking { db.callDao().getAll() })
+        MATCH_CHAT_LISTS -> chatListsCursor(runBlocking { db.chatListDao().getAll() })
         else -> throw IllegalArgumentException("Unknown URI: $uri")
     }
 
@@ -82,6 +85,7 @@ class WaviContentProvider : ContentProvider() {
         MATCH_STATS -> WaviContract.MIME_STATS
         MATCH_STATUSES -> WaviContract.MIME_STATUSES
         MATCH_CALLS -> WaviContract.MIME_CALLS
+        MATCH_CHAT_LISTS -> WaviContract.MIME_CHAT_LISTS
         else -> null
     }
 
@@ -119,7 +123,9 @@ class WaviContentProvider : ContentProvider() {
                         chat.phoneNumber,
                         chat.about,
                         if (chat.isChannel) 1 else 0,
-                        if (chat.isCommunity) 1 else 0
+                        if (chat.isCommunity) 1 else 0,
+                        chat.labels,
+                        if (chat.isFavorite) 1 else 0
                     )
                 )
             }
@@ -258,6 +264,26 @@ class WaviContentProvider : ContentProvider() {
             }
         }
 
+    private fun chatListsCursor(lists: List<ChatListEntity>): Cursor =
+        MatrixCursor(CHAT_LIST_COLUMNS, lists.size).apply {
+            lists.forEach { list ->
+                addRow(
+                    arrayOf<Any?>(
+                        list.id,
+                        list.name,
+                        list.colorIndex,
+                        list.count,
+                        list.chatCount,
+                        list.orderIndex,
+                        if (list.isActive) 1 else 0,
+                        list.type,
+                        if (list.isImmutable) 1 else 0,
+                        list.updatedAt
+                    )
+                )
+            }
+        }
+
     companion object {
         private const val MATCH_CHATS = 1
         private const val MATCH_MESSAGES = 2
@@ -265,6 +291,7 @@ class WaviContentProvider : ContentProvider() {
         private const val MATCH_STATS = 4
         private const val MATCH_STATUSES = 5
         private const val MATCH_CALLS = 6
+        private const val MATCH_CHAT_LISTS = 7
 
         private val CHAT_COLUMNS = arrayOf(
             "id",
@@ -283,7 +310,9 @@ class WaviContentProvider : ContentProvider() {
             "phoneNumber",
             "about",
             "isChannel",
-            "isCommunity"
+            "isCommunity",
+            "labels",
+            "isFavorite"
         )
 
         private val MESSAGE_COLUMNS = arrayOf(
@@ -347,6 +376,19 @@ class WaviContentProvider : ContentProvider() {
             "updatedAt"
         )
 
+        private val CHAT_LIST_COLUMNS = arrayOf(
+            "id",
+            "name",
+            "colorIndex",
+            "count",
+            "chatCount",
+            "orderIndex",
+            "isActive",
+            "type",
+            "isImmutable",
+            "updatedAt"
+        )
+
         fun notifyChats(context: Context) {
             context.contentResolver.notifyChange(WaviContract.chatsUri(), null)
         }
@@ -361,6 +403,10 @@ class WaviContentProvider : ContentProvider() {
 
         fun notifyCalls(context: Context) {
             context.contentResolver.notifyChange(WaviContract.callsUri(), null)
+        }
+
+        fun notifyChatLists(context: Context) {
+            context.contentResolver.notifyChange(WaviContract.chatListsUri(), null)
         }
     }
 }

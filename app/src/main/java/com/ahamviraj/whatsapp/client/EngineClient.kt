@@ -24,6 +24,7 @@ import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
 import com.ahamviraj.whatsapp.core.ipc.ProfileUpdateResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
+import com.ahamviraj.whatsapp.core.ipc.StartChatResult
 import com.ahamviraj.whatsapp.core.ipc.UserProfile
 import com.ahamviraj.whatsapp.engine.EngineService
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -73,6 +74,11 @@ class EngineClient(context: Context) {
         MutableSharedFlow<ChatActionResult>(extraBufferCapacity = 8)
     val chatActionResults: SharedFlow<ChatActionResult> =
         _chatActionResults.asSharedFlow()
+
+    private val _startChatResults =
+        MutableSharedFlow<StartChatResult>(extraBufferCapacity = 8)
+    val startChatResults: SharedFlow<StartChatResult> =
+        _startChatResults.asSharedFlow()
 
     private var serviceMessenger: Messenger? = null
     private var bound = false
@@ -222,7 +228,25 @@ class EngineClient(context: Context) {
                             action = data.getString(EngineIpc.KEY_ACTION).orEmpty(),
                             ok = data.getBoolean(EngineIpc.KEY_OK),
                             error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
-                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty()
+                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty(),
+                            resultChatId = data.getString(EngineIpc.KEY_RESULT_CHAT_ID).orEmpty(),
+                            resultName = data.getString(EngineIpc.KEY_RESULT_NAME).orEmpty()
+                        )
+                    )
+                }
+                EngineIpc.MSG_START_CHAT_RESULT -> {
+                    val data = msg.data
+                    _startChatResults.tryEmit(
+                        StartChatResult(
+                            requestId = data.getString(EngineIpc.KEY_REQUEST_ID).orEmpty(),
+                            ok = data.getBoolean(EngineIpc.KEY_OK),
+                            error = data.getString(EngineIpc.KEY_ERROR).orEmpty(),
+                            chatId = data.getString(EngineIpc.KEY_CHAT_ID).orEmpty(),
+                            name = data.getString(EngineIpc.KEY_RESULT_NAME).orEmpty(),
+                            phone = data.getString(EngineIpc.KEY_PHONE).orEmpty(),
+                            mode = data.getString(EngineIpc.KEY_START_MODE).orEmpty().ifBlank {
+                                EngineIpc.START_MODE_CHAT
+                            }
                         )
                     )
                 }
@@ -545,13 +569,26 @@ class EngineClient(context: Context) {
         }
     }
 
-    fun chatAction(chatId: String, action: String): String? {
+    fun requestChatLists() {
+        sendCommand(EngineIpc.MSG_CHAT_LIST_REFRESH)
+    }
+
+    fun chatAction(
+        chatId: String,
+        action: String,
+        memberIds: String = "",
+        subject: String = "",
+        description: String = ""
+    ): String? {
         val messenger = serviceMessenger ?: return null
         val requestId = UUID.randomUUID().toString()
         val msg = Message.obtain(null, EngineIpc.MSG_CHAT_ACTION)
         msg.data = Bundle().apply {
             putString(EngineIpc.KEY_CHAT_ID, chatId)
             putString(EngineIpc.KEY_ACTION, action)
+            putString(EngineIpc.KEY_MEMBER_IDS, memberIds)
+            putString(EngineIpc.KEY_SUBJECT, subject)
+            putString(EngineIpc.KEY_DESCRIPTION, description)
             putString(EngineIpc.KEY_REQUEST_ID, requestId)
         }
         return try {
@@ -560,6 +597,64 @@ class EngineClient(context: Context) {
         } catch (e: RemoteException) {
             Log.w(TAG, "Chat action $action failed", e)
             null
+        }
+    }
+
+    fun setGroupPhoto(chatId: String, filePath: String): String? {
+        val messenger = serviceMessenger ?: return null
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_CHAT_ACTION)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_CHAT_ID, chatId)
+            putString(EngineIpc.KEY_ACTION, EngineIpc.CHAT_ACTION_SET_GROUP_PHOTO)
+            putString(EngineIpc.KEY_FILE_PATH, filePath)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            requestId
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Group photo update failed", e)
+            null
+        }
+    }
+
+    fun startChat(
+        phone: String,
+        mode: String = EngineIpc.START_MODE_CHAT
+    ): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_START_CHAT)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_PHONE, phone)
+            putString(EngineIpc.KEY_START_MODE, mode)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Start chat failed", e)
+            false
+        }
+    }
+
+    fun createGroup(subject: String, memberIds: String): Boolean {
+        val messenger = serviceMessenger ?: return false
+        val requestId = UUID.randomUUID().toString()
+        val msg = Message.obtain(null, EngineIpc.MSG_CREATE_GROUP)
+        msg.data = Bundle().apply {
+            putString(EngineIpc.KEY_SUBJECT, subject)
+            putString(EngineIpc.KEY_MEMBER_IDS, memberIds)
+            putString(EngineIpc.KEY_REQUEST_ID, requestId)
+        }
+        return try {
+            messenger.send(msg)
+            true
+        } catch (e: RemoteException) {
+            Log.w(TAG, "Create group failed", e)
+            false
         }
     }
 

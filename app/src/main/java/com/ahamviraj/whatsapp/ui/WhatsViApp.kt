@@ -2,9 +2,11 @@ package com.ahamviraj.whatsapp.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahamviraj.whatsapp.core.db.ChatEntity
+import com.ahamviraj.whatsapp.core.db.ChatListEntity
 import com.ahamviraj.whatsapp.core.db.StatusEntity
 import com.ahamviraj.whatsapp.core.ipc.ChatActionResult
 import com.ahamviraj.whatsapp.core.ipc.ChatDetail
@@ -78,6 +82,7 @@ import com.ahamviraj.whatsapp.core.ipc.MediaResult
 import com.ahamviraj.whatsapp.core.ipc.MessageActionResult
 import com.ahamviraj.whatsapp.core.ipc.ProfileUpdateResult
 import com.ahamviraj.whatsapp.core.ipc.SendResult
+import com.ahamviraj.whatsapp.core.ipc.StartChatResult
 import com.ahamviraj.whatsapp.data.ChatRepository
 import com.ahamviraj.whatsapp.ui.theme.Card
 import com.ahamviraj.whatsapp.ui.theme.Coral
@@ -105,8 +110,13 @@ fun WhatsViApp(
     logoutResults: SharedFlow<LogoutResult>,
     chatDetails: SharedFlow<ChatDetail>,
     chatActionResults: SharedFlow<ChatActionResult>,
+    startChatResults: SharedFlow<StartChatResult>,
     onRequestChatDetail: (String) -> Boolean,
-    onChatAction: (String, String) -> Boolean,
+    onChatAction: (String, String, String, String, String) -> Boolean,
+    onStartChat: (String, String) -> Boolean,
+    onCreateGroup: (String, String) -> Boolean,
+    onPickGroupPhoto: (String) -> Unit,
+    onRequestChatLists: () -> Unit,
     theme: WaviTheme,
     notificationsAllowed: Boolean,
     online: Boolean,
@@ -155,6 +165,10 @@ fun WhatsViApp(
     var pendingDeleteChatId by remember { mutableStateOf<String?>(null) }
     var deleteActionInProgress by remember { mutableStateOf(false) }
     var deleteActionError by remember { mutableStateOf("") }
+    var contextChatId by remember { mutableStateOf<String?>(null) }
+    var dialerBusy by remember { mutableStateOf(false) }
+    var dialerStatus by remember { mutableStateOf("") }
+    var dialerError by remember { mutableStateOf("") }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -163,9 +177,11 @@ fun WhatsViApp(
     val selectTab: (MainTab) -> Unit = { tab ->
         searchQuery = ""
         searchOpen = false
+        contextChatId = null
         tabName = tab.name
     }
     val chats by chatRepository.observeChats().collectAsState(initial = emptyList())
+    val chatLists by chatRepository.observeChatLists().collectAsState(initial = emptyList())
     val statuses by chatRepository.observeStatuses().collectAsState(initial = emptyList())
     val calls by chatRepository.observeCalls().collectAsState(initial = emptyList())
     val selectedChat = chats.firstOrNull { it.id == selectedChatId }
@@ -252,6 +268,11 @@ fun WhatsViApp(
         selectTab(MainTab.CHATS)
         onOpenChatConsumed()
     }
+    LaunchedEffect(mainTab, engineState.storeReady) {
+        if (mainTab == MainTab.CHATS && engineState.storeReady) {
+            onRequestChatLists()
+        }
+    }
     LaunchedEffect(selectedChatId) {
         onActiveChatChanged(selectedChatId)
     }
@@ -262,6 +283,10 @@ fun WhatsViApp(
                 showDiagnostics = false
                 selectedChatId = null
                 profileChatId = null
+                contextChatId = null
+                dialerBusy = false
+                dialerStatus = ""
+                dialerError = ""
                 searchOpen = false
                 searchQuery = ""
                 tabName = MainTab.CHATS.name
@@ -329,41 +354,59 @@ fun WhatsViApp(
             val fromProfile = result.chatId == profileActionChatId ||
                 result.chatId == currentProfileId
             val fromDeleteDialog = result.chatId == pendingDeleteChatId
+            val isCreateGroup = result.action == EngineIpc.CHAT_ACTION_CREATE_GROUP
             if (result.ok) {
                 Toast.makeText(
                     context,
                     actionSuccessMessage(result.action),
                     Toast.LENGTH_SHORT
                 ).show()
-                if (isDeleteAction(result.action)) {
-                    if (profileChatId == result.chatId) profileChatId = null
-                    if (profileActionChatId == result.chatId) {
-                        profileActionInProgress = null
-                        profileActionChatId = null
-                        profileActionError = ""
+                when {
+                    isCreateGroup -> {
+                        dialerBusy = false
+                        dialerStatus = ""
+                        dialerError = ""
+                        if (result.resultChatId.isNotBlank()) {
+                            tabName = MainTab.CHATS.name
+                            selectedChatId = result.resultChatId
+                        }
                     }
-                    if (selectedChatId == result.chatId) selectedChatId = null
-                    if (pendingDeleteChatId == result.chatId) {
-                        pendingDeleteChatId = null
-                        deleteActionInProgress = false
-                        deleteActionError = ""
+                    isDeleteAction(result.action) -> {
+                        if (profileChatId == result.chatId) profileChatId = null
+                        if (profileActionChatId == result.chatId) {
+                            profileActionInProgress = null
+                            profileActionChatId = null
+                            profileActionError = ""
+                        }
+                        if (selectedChatId == result.chatId) selectedChatId = null
+                        if (pendingDeleteChatId == result.chatId) {
+                            pendingDeleteChatId = null
+                            deleteActionInProgress = false
+                            deleteActionError = ""
+                        }
                     }
-                } else {
-                    if (fromProfile) {
-                        profileActionInProgress = null
-                        profileActionChatId = null
-                        profileActionError = ""
-                        chatDetailRequestNonce++
-                    }
-                    if (fromDeleteDialog) {
-                        deleteActionInProgress = false
-                        deleteActionError = ""
-                        pendingDeleteChatId = null
+                    else -> {
+                        if (fromProfile) {
+                            profileActionInProgress = null
+                            profileActionChatId = null
+                            profileActionError = ""
+                            chatDetailRequestNonce++
+                        }
+                        if (fromDeleteDialog) {
+                            deleteActionInProgress = false
+                            deleteActionError = ""
+                            pendingDeleteChatId = null
+                        }
                     }
                 }
             } else {
                 val message = result.error.ifBlank { "Action failed" }
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                if (isCreateGroup) {
+                    dialerBusy = false
+                    dialerStatus = ""
+                    dialerError = message
+                }
                 if (fromProfile) {
                     profileActionInProgress = null
                     profileActionChatId = null
@@ -376,13 +419,35 @@ fun WhatsViApp(
             }
         }
     }
+    LaunchedEffect(startChatResults) {
+        startChatResults.collect { result ->
+            dialerBusy = false
+            if (result.ok && result.chatId.isNotBlank()) {
+                dialerStatus = ""
+                dialerError = ""
+                tabName = MainTab.CHATS.name
+                if (result.mode == EngineIpc.START_MODE_CALL) {
+                    Toast.makeText(context, "Starting call…", Toast.LENGTH_SHORT).show()
+                    onStartCall(result.chatId)
+                } else {
+                    selectedChatId = result.chatId
+                }
+            } else {
+                val message = result.error.ifBlank { "Could not start chat" }
+                dialerStatus = ""
+                dialerError = message
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     val showBottomBar = !showDiagnostics &&
         qrText == null &&
         selectedChat == null &&
         selectedChatId == null &&
         !searchOpen &&
-        (chats.isNotEmpty() || statuses.isNotEmpty())
+        (chats.isNotEmpty() || statuses.isNotEmpty() ||
+            (engineState.storeReady && qrText == null))
     val tabSwipeModifier = if (showBottomBar) {
         Modifier.tabSwipe(
             onSwipeLeft = {
@@ -408,8 +473,7 @@ fun WhatsViApp(
                         unreadCount = unreadTotal,
                         communityUnread = communityUnread,
                         channelUnread = channelUnread,
-                        onSelectTab = selectTab,
-                        onSettings = { showDiagnostics = true }
+                        onSelectTab = selectTab
                     )
                 }
             }
@@ -484,7 +548,8 @@ fun WhatsViApp(
                             pendingDeleteChatId = it.id
                             deleteActionInProgress = false
                             deleteActionError = ""
-                        }
+                        },
+                        onLongClick = { contextChatId = it.id }
                     )
                     MainTab.CHANNELS -> ChannelsTabScreen(
                         channels = chats.filter { it.isChannel },
@@ -494,6 +559,39 @@ fun WhatsViApp(
                             pendingDeleteChatId = it.id
                             deleteActionInProgress = false
                             deleteActionError = ""
+                        },
+                        onLongClick = { contextChatId = it.id }
+                    )
+                    MainTab.DIALER -> DialerScreen(
+                        contacts = chats,
+                        busy = dialerBusy,
+                        statusMessage = dialerStatus,
+                        errorMessage = dialerError,
+                        onStartChat = { phone, mode ->
+                            if (onStartChat(phone, mode)) {
+                                dialerBusy = true
+                                dialerError = ""
+                                dialerStatus = if (mode == EngineIpc.START_MODE_CALL) {
+                                    "Looking up $phone…"
+                                } else {
+                                    "Opening chat with $phone…"
+                                }
+                                true
+                            } else {
+                                dialerError = "Engine unavailable"
+                                false
+                            }
+                        },
+                        onCreateGroup = { subject, memberIds ->
+                            if (onCreateGroup(subject, memberIds)) {
+                                dialerBusy = true
+                                dialerError = ""
+                                dialerStatus = "Creating group…"
+                                true
+                            } else {
+                                dialerError = "Engine unavailable"
+                                false
+                            }
                         }
                     )
                     MainTab.CHATS -> {
@@ -511,11 +609,13 @@ fun WhatsViApp(
                                     selectedChatId = id
                                     searchOpen = false
                                     searchQuery = ""
-                                }
+                                },
+                                onChatLongClick = { contextChatId = it.id }
                             )
                         } else if (chats.any { !it.isChannel && !it.isGroup }) {
                             ChatListScreen(
-                                chats = chats.filter { !it.isChannel && !it.isGroup },
+                                chats = chats,
+                                chatLists = chatLists,
                                 statuses = statuses,
                                 engineState = engineState,
                                 mediaResults = mediaResults,
@@ -531,6 +631,7 @@ fun WhatsViApp(
                                     deleteActionInProgress = false
                                     deleteActionError = ""
                                 },
+                                onLongClick = { contextChatId = it.id },
                                 onOpenDiagnostics = { showDiagnostics = true },
                                 onDownloadMedia = onDownloadMedia,
                                 onSendText = onSendText,
@@ -576,13 +677,25 @@ fun WhatsViApp(
                     searchQuery = ""
                 },
                 onAction = { action ->
-                    if (onChatAction(profileChat.id, action)) {
+                    if (onChatAction(profileChat.id, action, "", "", "")) {
                         profileActionInProgress = action
                         profileActionChatId = profileChat.id
                         profileActionError = ""
                     } else {
                         profileActionError = "Engine unavailable"
                     }
+                },
+                onGroupAction = { action, memberIds, subject, description ->
+                    if (onChatAction(profileChat.id, action, memberIds, subject, description)) {
+                        profileActionInProgress = action
+                        profileActionChatId = profileChat.id
+                        profileActionError = ""
+                    } else {
+                        profileActionError = "Engine unavailable"
+                    }
+                },
+                onPickGroupPhoto = {
+                    onPickGroupPhoto(profileChat.id)
                 }
             )
         }
@@ -624,7 +737,7 @@ fun WhatsViApp(
                         enabled = !deleteActionInProgress,
                         onClick = {
                             val action = chatActionFor(pendingDelete)
-                            if (onChatAction(pendingDelete.id, action)) {
+                            if (onChatAction(pendingDelete.id, action, "", "", "")) {
                                 deleteActionInProgress = true
                                 deleteActionError = ""
                             } else {
@@ -649,6 +762,33 @@ fun WhatsViApp(
                 }
             )
         }
+        val contextChat = contextChatId?.let { id -> chats.firstOrNull { it.id == id } }
+        if (contextChat != null && profileChat == null) {
+            ChatContextMenu(
+                chat = contextChat,
+                onDismiss = { contextChatId = null },
+                onOpenChat = {
+                    contextChatId = null
+                    selectedChatId = contextChat.id
+                    searchOpen = false
+                    searchQuery = ""
+                },
+                onOpenInfo = {
+                    contextChatId = null
+                    profileChatId = contextChat.id
+                },
+                onDelete = {
+                    contextChatId = null
+                    pendingDeleteChatId = contextChat.id
+                    deleteActionInProgress = false
+                    deleteActionError = ""
+                },
+                onCall = {
+                    contextChatId = null
+                    onStartCall(contextChat.id)
+                }
+            )
+        }
     }
 }
 
@@ -660,8 +800,7 @@ private fun AppBottomBar(
     unreadCount: Int,
     communityUnread: Int,
     channelUnread: Int,
-    onSelectTab: (MainTab) -> Unit,
-    onSettings: () -> Unit
+    onSelectTab: (MainTab) -> Unit
 ) {
     Surface(
         color = Paper.copy(alpha = 0.97f),
@@ -707,10 +846,10 @@ private fun AppBottomBar(
                     modifier = Modifier.weight(1f)
                 )
                 BottomBarItem(
-                    icon = Icons.Rounded.Settings,
-                    label = "Settings",
-                    active = false,
-                    onClick = onSettings,
+                    icon = Icons.Rounded.Dialpad,
+                    label = "Dialer",
+                    active = activeTab == MainTab.DIALER,
+                    onClick = { onSelectTab(MainTab.DIALER) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -722,7 +861,8 @@ private enum class MainTab {
     CHATS,
     CALLS,
     COMMUNITY,
-    CHANNELS
+    CHANNELS,
+    DIALER
 }
 
 @Composable
@@ -792,6 +932,7 @@ private fun BottomBarItem(
 @Composable
 private fun ChatListScreen(
     chats: List<ChatEntity>,
+    chatLists: List<ChatListEntity>,
     statuses: List<StatusEntity>,
     engineState: EngineUiState,
     mediaResults: SharedFlow<MediaResult>,
@@ -803,24 +944,25 @@ private fun ChatListScreen(
     onOpenChat: (String) -> Unit,
     onOpenProfile: (ChatEntity) -> Unit,
     onDeleteChat: (ChatEntity) -> Unit,
+    onLongClick: (ChatEntity) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onDownloadMedia: (String, String) -> String?,
     onSendText: (String, String, String?) -> String?,
     onReactMessage: (String, String, String) -> Boolean
 ) {
-    var filter by rememberSaveable { mutableStateOf("All") }
+    val filters = remember(chatLists, chats) { buildChatListFilters(chatLists, chats) }
+    var filterKey by rememberSaveable { mutableStateOf(FILTER_ALL) }
+    val activeFilter = filters.firstOrNull { it.key == filterKey } ?: filters.first()
+    val filter = activeFilter.label
     var viewerStatusId by rememberSaveable { mutableStateOf<String?>(null) }
     val viewingStatus = statuses.firstOrNull { it.id == viewerStatusId }
-    val unreadCount = remember(chats) { chats.sumOf { it.unreadCount } }
-    val visibleChats = remember(chats, filter) {
-        when (filter) {
-            "Unread" -> chats.filter { it.unreadCount > 0 }
-            "Archived" -> chats.filter { it.archived }
-            else -> chats
-        }
+    val visibleChats = remember(chats, chatLists, activeFilter.key) {
+        filterChatsForFilter(chats, chatLists, activeFilter.key)
     }
+    val unreadCount = remember(visibleChats) { visibleChats.sumOf { it.unreadCount } }
     val pinned = visibleChats.filter { it.pinned }
     val recent = visibleChats.filterNot { it.pinned }
+    val allChatCount = remember(chats) { chats.count { !it.isChannel && !it.isGroup } }
     val connectionActive = engineState.storeReady && engineState.state != "stopped"
 
     Column(
@@ -933,22 +1075,18 @@ private fun ChatListScreen(
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            BrandChip(
-                label = "All",
-                selected = filter == "All",
-                onClick = { filter = "All" }
-            )
-            BrandChip(
-                label = "Unread",
-                selected = filter == "Unread",
-                onClick = { filter = "Unread" },
-                trailing = unreadCount.takeIf { it > 0 }?.let(::formatCount)
-            )
-            BrandChip(
-                label = "Archived",
-                selected = filter == "Archived",
-                onClick = { filter = "Archived" }
-            )
+            filters.forEach { item ->
+                val count = when (item.key) {
+                    FILTER_ALL -> allChatCount
+                    else -> item.count
+                }
+                BrandChip(
+                    label = item.label,
+                    selected = item.key == activeFilter.key,
+                    onClick = { filterKey = item.key },
+                    trailing = count.takeIf { it > 0 }?.let(::formatCount)
+                )
+            }
         }
 
         LazyColumn(
@@ -972,6 +1110,7 @@ private fun ChatListScreen(
                         chat = chat,
                         pinned = true,
                         onClick = { onOpenChat(chat.id) },
+                        onLongClick = { onLongClick(chat) },
                         onAvatarClick = { onOpenProfile(chat) },
                         onDeleteClick = { onDeleteChat(chat) }
                     )
@@ -980,7 +1119,7 @@ private fun ChatListScreen(
             if (recent.isNotEmpty()) {
                 item {
                     SectionLabel(
-                        text = if (filter == "All") "Recent" else filter,
+                        text = if (activeFilter.key == FILTER_ALL) "Recent" else filter,
                         trailing = if (unreadCount > 0) "$unreadCount unread" else null,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -992,6 +1131,7 @@ private fun ChatListScreen(
                         chat = chat,
                         pinned = false,
                         onClick = { onOpenChat(chat.id) },
+                        onLongClick = { onLongClick(chat) },
                         onAvatarClick = { onOpenProfile(chat) },
                         onDeleteClick = { onDeleteChat(chat) }
                     )
@@ -999,7 +1139,10 @@ private fun ChatListScreen(
             }
             if (visibleChats.isEmpty()) {
                 item {
-                    EmptyChatFilter(filter)
+                    EmptyChatFilter(
+                        key = activeFilter.key,
+                        label = filter
+                    )
                 }
             }
         }
@@ -1018,13 +1161,15 @@ private fun ChatListScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChatRowCard(
     chat: ChatEntity,
     pinned: Boolean,
     onClick: () -> Unit,
     onAvatarClick: (() -> Unit)? = null,
-    onDeleteClick: (() -> Unit)? = null
+    onDeleteClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
     val previewBody = chatPreviewText(chat.lastMessageText)
     val preview = when {
@@ -1032,12 +1177,17 @@ internal fun ChatRowCard(
         chat.unreadCount > 0 -> "New messages"
         else -> "No messages yet"
     }
+    val shape = RoundedCornerShape(20.dp)
     Surface(
-        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        shape = RoundedCornerShape(20.dp),
+            .padding(vertical = 2.dp)
+            .clip(shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { onLongClick?.invoke() }
+            ),
+        shape = shape,
         color = if (pinned) Card.copy(alpha = 0.76f) else Color.Transparent,
         border = if (pinned) BorderStroke(1.dp, Color.White.copy(alpha = 0.82f)) else null,
         shadowElevation = if (pinned) 2.dp else 0.dp
@@ -1146,7 +1296,7 @@ internal fun ChatRowCard(
 }
 
 @Composable
-private fun EmptyChatFilter(filter: String) {
+private fun EmptyChatFilter(key: String, label: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1169,11 +1319,7 @@ private fun EmptyChatFilter(filter: String) {
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = when (filter) {
-                "Unread" -> "You're all caught up"
-                "Archived" -> "No archived chats"
-                else -> "No chats yet"
-            },
+            text = chatListFilterEmptyMessage(key, label),
             style = MaterialTheme.typography.titleMedium,
             color = Ink
         )

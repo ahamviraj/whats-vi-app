@@ -28,11 +28,17 @@ import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.ahamviraj.whatsapp.core.db.ChatEntity
 import com.ahamviraj.whatsapp.core.ipc.ChatDetail
+import com.ahamviraj.whatsapp.core.ipc.ChatDetailParticipant
 import com.ahamviraj.whatsapp.core.ipc.EngineIpc
 import com.ahamviraj.whatsapp.ui.theme.Card
 import com.ahamviraj.whatsapp.ui.theme.Coral
@@ -89,7 +97,11 @@ internal fun ContactProfileDialog(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onOpenChat: () -> Unit,
-    onAction: (String) -> Unit
+    onAction: (String) -> Unit,
+    onGroupAction: (action: String, memberIds: String, subject: String, description: String) -> Unit = { action, _, _, _ ->
+        onAction(action)
+    },
+    onPickGroupPhoto: (() -> Unit)? = null
 ) {
     val fresh = detail?.takeIf { it.ok && it.chatId == chat.id }
     val kind = when {
@@ -130,6 +142,13 @@ internal fun ContactProfileDialog(
     val dismissState = rememberSwipeDismissState()
     var expanded by remember { mutableStateOf(false) }
     var confirmAction by remember { mutableStateOf<String?>(null) }
+    val canManageGroup = kind == "group" && fresh != null &&
+        fresh.isMember && !fresh.isReadOnly
+    val isGroupAdmin = fresh?.isAdmin == true || fresh?.isSuperAdmin == true
+    var groupDialog by remember { mutableStateOf<String?>(null) }
+    var groupText by remember { mutableStateOf("") }
+    var addMembersText by remember { mutableStateOf("") }
+    var memberToRemove by remember { mutableStateOf<ChatDetailParticipant?>(null) }
 
     BackHandler(enabled = expanded) {
         expanded = false
@@ -285,6 +304,89 @@ internal fun ContactProfileDialog(
                                     description = description
                                 )
                             )
+                            if (canManageGroup) {
+                                Spacer(Modifier.height(16.dp))
+                                SectionLabel(
+                                    text = "Group settings",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Card,
+                                    border = BorderStroke(1.dp, Line)
+                                ) {
+                                    Column(modifier = Modifier.padding(4.dp)) {
+                                        GroupSettingRow(
+                                            icon = Icons.Rounded.PhotoCamera,
+                                            label = "Change group photo",
+                                            enabled = actionInProgress == null,
+                                            onClick = { onPickGroupPhoto?.invoke() }
+                                        )
+                                        if (avatarUrl.isNotBlank() && onPickGroupPhoto != null) {
+                                            HorizontalDivider(
+                                                color = Line.copy(alpha = 0.7f),
+                                                modifier = Modifier.padding(horizontal = 12.dp)
+                                            )
+                                            GroupSettingRow(
+                                                icon = Icons.Rounded.DeleteOutline,
+                                                label = "Remove group photo",
+                                                container = Color(0xFFFFE3DF),
+                                                tint = Coral,
+                                                enabled = actionInProgress == null,
+                                                onClick = {
+                                                    onGroupAction(
+                                                        EngineIpc.CHAT_ACTION_DELETE_GROUP_PHOTO,
+                                                        "",
+                                                        "",
+                                                        ""
+                                                    )
+                                                }
+                                            )
+                                        }
+                                        HorizontalDivider(
+                                            color = Line.copy(alpha = 0.7f),
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        )
+                                        GroupSettingRow(
+                                            icon = Icons.Rounded.Edit,
+                                            label = "Change group name",
+                                            enabled = actionInProgress == null,
+                                            onClick = {
+                                                groupText = name
+                                                groupDialog = "name"
+                                            }
+                                        )
+                                        HorizontalDivider(
+                                            color = Line.copy(alpha = 0.7f),
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        )
+                                        GroupSettingRow(
+                                            icon = Icons.Rounded.Description,
+                                            label = "Change group description",
+                                            enabled = actionInProgress == null,
+                                            onClick = {
+                                                groupText = description
+                                                groupDialog = "description"
+                                            }
+                                        )
+                                        HorizontalDivider(
+                                            color = Line.copy(alpha = 0.7f),
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        )
+                                        GroupSettingRow(
+                                            icon = Icons.Rounded.PersonAdd,
+                                            label = "Add members",
+                                            enabled = actionInProgress == null,
+                                            onClick = {
+                                                addMembersText = ""
+                                                groupDialog = "add_members"
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                             if (!isContact) {
                                 val subgroups = fresh?.subgroups.orEmpty()
                                 if (subgroups.isNotEmpty()) {
@@ -351,7 +453,30 @@ internal fun ContactProfileDialog(
                                                         modifier = Modifier.padding(horizontal = 12.dp)
                                                     )
                                                 }
-                                                ParticipantRow(participant)
+                                                ParticipantRow(
+                                                    participant = participant,
+                                                    canManage = kind == "group" &&
+                                                        isGroupAdmin &&
+                                                        !participant.isMe,
+                                                    busy = actionInProgress != null,
+                                                    onPromote = {
+                                                        onGroupAction(
+                                                            EngineIpc.CHAT_ACTION_PROMOTE_MEMBER,
+                                                            participant.id,
+                                                            "",
+                                                            ""
+                                                        )
+                                                    },
+                                                    onDemote = {
+                                                        onGroupAction(
+                                                            EngineIpc.CHAT_ACTION_DEMOTE_MEMBER,
+                                                            participant.id,
+                                                            "",
+                                                            ""
+                                                        )
+                                                    },
+                                                    onRemove = { memberToRemove = participant }
+                                                )
                                             }
                                             if (participants.size > 24) {
                                                 Text(
@@ -455,6 +580,168 @@ internal fun ContactProfileDialog(
                                 TextButton(
                                     enabled = actionInProgress == null,
                                     onClick = { confirmAction = null }
+                                ) {
+                                    Text(text = "Cancel", color = Muted)
+                                }
+                            }
+                        )
+                    }
+                    val openGroupDialog = groupDialog
+                    if (openGroupDialog != null && canManageGroup) {
+                        AlertDialog(
+                            onDismissRequest = {
+                                if (actionInProgress == null) groupDialog = null
+                            },
+                            containerColor = Paper,
+                            titleContentColor = Ink,
+                            textContentColor = Muted,
+                            title = {
+                                Text(
+                                    text = when (openGroupDialog) {
+                                        "name" -> "Change group name"
+                                        "description" -> "Change group description"
+                                        else -> "Add members"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    when (openGroupDialog) {
+                                        "name" -> OutlinedTextField(
+                                            value = groupText,
+                                            onValueChange = { groupText = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Group name") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        "description" -> OutlinedTextField(
+                                            value = groupText,
+                                            onValueChange = { groupText = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Description") },
+                                            placeholder = { Text("Leave empty to remove") },
+                                            minLines = 3,
+                                            maxLines = 6,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        else -> OutlinedTextField(
+                                            value = addMembersText,
+                                            onValueChange = { addMembersText = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Phone numbers") },
+                                            placeholder = {
+                                                Text("With country code, separated by commas or new lines")
+                                            },
+                                            minLines = 2,
+                                            maxLines = 5,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                val valid = when (openGroupDialog) {
+                                    "name" -> groupText.trim().isNotEmpty()
+                                    "description" -> groupText.trim() != description.trim()
+                                    else -> normalizeDialerMembers(addMembersText).isNotEmpty()
+                                }
+                                TextButton(
+                                    enabled = actionInProgress == null && valid,
+                                    onClick = {
+                                        when (openGroupDialog) {
+                                            "name" -> onGroupAction(
+                                                EngineIpc.CHAT_ACTION_SET_SUBJECT,
+                                                "",
+                                                groupText.trim(),
+                                                ""
+                                            )
+                                            "description" -> onGroupAction(
+                                                EngineIpc.CHAT_ACTION_SET_DESCRIPTION,
+                                                "",
+                                                "",
+                                                groupText.trim()
+                                            )
+                                            else -> onGroupAction(
+                                                EngineIpc.CHAT_ACTION_ADD_MEMBERS,
+                                                normalizeDialerMembers(addMembersText),
+                                                "",
+                                                ""
+                                            )
+                                        }
+                                        groupDialog = null
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (openGroupDialog == "add_members") {
+                                            "Add"
+                                        } else {
+                                            "Save"
+                                        },
+                                        color = Green,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    enabled = actionInProgress == null,
+                                    onClick = { groupDialog = null }
+                                ) {
+                                    Text(text = "Cancel", color = Muted)
+                                }
+                            }
+                        )
+                    }
+                    val removeTarget = memberToRemove
+                    if (removeTarget != null) {
+                        val removeName = removeTarget.name.ifBlank { removeTarget.id }
+                        AlertDialog(
+                            onDismissRequest = {
+                                if (actionInProgress == null) memberToRemove = null
+                            },
+                            containerColor = Paper,
+                            titleContentColor = Ink,
+                            textContentColor = Muted,
+                            title = {
+                                Text(
+                                    text = "Remove member?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Remove $removeName from $name?",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = actionInProgress == null,
+                                    onClick = {
+                                        onGroupAction(
+                                            EngineIpc.CHAT_ACTION_REMOVE_MEMBER,
+                                            removeTarget.id,
+                                            "",
+                                            ""
+                                        )
+                                        memberToRemove = null
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Remove",
+                                        color = Coral,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    enabled = actionInProgress == null,
+                                    onClick = { memberToRemove = null }
                                 ) {
                                     Text(text = "Cancel", color = Muted)
                                 }
@@ -673,6 +960,14 @@ private fun actionInProgressLabel(action: String): String = when (action) {
     EngineIpc.CHAT_ACTION_DELETE_GROUP -> "Deleting group..."
     EngineIpc.CHAT_ACTION_EXIT_COMMUNITY -> "Exiting community..."
     EngineIpc.CHAT_ACTION_DELETE_COMMUNITY -> "Deleting community..."
+    EngineIpc.CHAT_ACTION_ADD_MEMBERS -> "Adding members..."
+    EngineIpc.CHAT_ACTION_REMOVE_MEMBER -> "Removing member..."
+    EngineIpc.CHAT_ACTION_PROMOTE_MEMBER -> "Making admin..."
+    EngineIpc.CHAT_ACTION_DEMOTE_MEMBER -> "Dismissing admin..."
+    EngineIpc.CHAT_ACTION_SET_SUBJECT -> "Updating group name..."
+    EngineIpc.CHAT_ACTION_SET_DESCRIPTION -> "Updating description..."
+    EngineIpc.CHAT_ACTION_SET_GROUP_PHOTO -> "Updating group photo..."
+    EngineIpc.CHAT_ACTION_DELETE_GROUP_PHOTO -> "Removing group photo..."
     else -> "Working..."
 }
 
@@ -683,7 +978,29 @@ internal fun actionSuccessMessage(action: String): String = when (action) {
     EngineIpc.CHAT_ACTION_DELETE_GROUP -> "Group deleted"
     EngineIpc.CHAT_ACTION_EXIT_COMMUNITY -> "Exited community"
     EngineIpc.CHAT_ACTION_DELETE_COMMUNITY -> "Community deleted"
+    EngineIpc.CHAT_ACTION_CREATE_GROUP -> "Group created"
+    EngineIpc.CHAT_ACTION_ADD_MEMBERS -> "Members added"
+    EngineIpc.CHAT_ACTION_REMOVE_MEMBER -> "Member removed"
+    EngineIpc.CHAT_ACTION_PROMOTE_MEMBER -> "Member promoted to admin"
+    EngineIpc.CHAT_ACTION_DEMOTE_MEMBER -> "Admin dismissed"
+    EngineIpc.CHAT_ACTION_SET_SUBJECT -> "Group name updated"
+    EngineIpc.CHAT_ACTION_SET_DESCRIPTION -> "Group description updated"
+    EngineIpc.CHAT_ACTION_SET_GROUP_PHOTO -> "Group photo updated"
+    EngineIpc.CHAT_ACTION_DELETE_GROUP_PHOTO -> "Group photo removed"
     else -> "Done"
+}
+
+internal fun isGroupManagementAction(action: String): Boolean = when (action) {
+    EngineIpc.CHAT_ACTION_CREATE_GROUP,
+    EngineIpc.CHAT_ACTION_ADD_MEMBERS,
+    EngineIpc.CHAT_ACTION_REMOVE_MEMBER,
+    EngineIpc.CHAT_ACTION_PROMOTE_MEMBER,
+    EngineIpc.CHAT_ACTION_DEMOTE_MEMBER,
+    EngineIpc.CHAT_ACTION_SET_SUBJECT,
+    EngineIpc.CHAT_ACTION_SET_DESCRIPTION,
+    EngineIpc.CHAT_ACTION_SET_GROUP_PHOTO,
+    EngineIpc.CHAT_ACTION_DELETE_GROUP_PHOTO -> true
+    else -> false
 }
 
 internal fun isDeleteAction(action: String): Boolean = when (action) {
@@ -903,7 +1220,55 @@ private fun SubgroupRow(subgroup: com.ahamviraj.whatsapp.core.ipc.ChatDetailSubg
 }
 
 @Composable
-private fun ParticipantRow(participant: com.ahamviraj.whatsapp.core.ipc.ChatDetailParticipant) {
+private fun GroupSettingRow(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    container: Color = Mint,
+    tint: Color = Green
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(container),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) tint else Muted,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (enabled) Ink else Muted,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ParticipantRow(
+    participant: ChatDetailParticipant,
+    canManage: Boolean = false,
+    busy: Boolean = false,
+    onPromote: (() -> Unit)? = null,
+    onDemote: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null
+) {
     val name = participant.name.ifBlank { participant.phone.ifBlank { participant.id } }
     Row(
         modifier = Modifier
@@ -950,6 +1315,49 @@ private fun ParticipantRow(participant: com.ahamviraj.whatsapp.core.ipc.ChatDeta
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
+            }
+        }
+        if (canManage) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!participant.isAdmin && !participant.isSuperAdmin && onPromote != null) {
+                    IconTile(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = "Make $name admin",
+                        onClick = onPromote,
+                        container = Mint,
+                        tint = Green,
+                        size = 28.dp,
+                        corner = 10.dp,
+                        iconSize = 14.dp,
+                        enabled = !busy
+                    )
+                }
+                if (participant.isAdmin && !participant.isSuperAdmin && onDemote != null) {
+                    IconTile(
+                        imageVector = Icons.Rounded.StarOutline,
+                        contentDescription = "Dismiss $name as admin",
+                        onClick = onDemote,
+                        container = Color(0xFFFFF1D6),
+                        tint = Color(0xFFB7791F),
+                        size = 28.dp,
+                        corner = 10.dp,
+                        iconSize = 14.dp,
+                        enabled = !busy
+                    )
+                }
+                if (!participant.isSuperAdmin && onRemove != null) {
+                    IconTile(
+                        imageVector = Icons.Rounded.PersonRemove,
+                        contentDescription = "Remove $name from group",
+                        onClick = onRemove,
+                        container = Color(0xFFFFE3DF),
+                        tint = Coral,
+                        size = 28.dp,
+                        corner = 10.dp,
+                        iconSize = 14.dp,
+                        enabled = !busy
+                    )
+                }
             }
         }
     }

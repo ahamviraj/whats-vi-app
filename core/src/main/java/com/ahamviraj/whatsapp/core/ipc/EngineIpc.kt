@@ -43,6 +43,10 @@ object EngineIpc {
     const val MSG_CHAT_ACTION = 32
     const val MSG_CHAT_DETAIL = 33
     const val MSG_CHAT_ACTION_RESULT = 34
+    const val MSG_START_CHAT = 35
+    const val MSG_START_CHAT_RESULT = 36
+    const val MSG_CREATE_GROUP = 37
+    const val MSG_CHAT_LIST_REFRESH = 38
 
     const val KEY_STATE = "state"
     const val KEY_QR = "qr"
@@ -74,6 +78,13 @@ object EngineIpc {
     const val KEY_QUOTED_MESSAGE_ID = "quotedMessageId"
     const val KEY_REQUEST_ID = "requestId"
     const val KEY_CHAT_DETAIL = "chatDetail"
+    const val KEY_MEMBER_IDS = "memberIds"
+    const val KEY_SUBJECT = "subject"
+    const val KEY_DESCRIPTION = "description"
+    const val KEY_PHONE = "phone"
+    const val KEY_START_MODE = "startMode"
+    const val KEY_RESULT_CHAT_ID = "resultChatId"
+    const val KEY_RESULT_NAME = "resultName"
 
     const val KEY_CALL_PHASE = "callPhase"
     const val KEY_CALL_AVAILABLE = "callAvailable"
@@ -109,6 +120,18 @@ object EngineIpc {
     const val CHAT_ACTION_DELETE_GROUP = "delete_group"
     const val CHAT_ACTION_EXIT_COMMUNITY = "exit_community"
     const val CHAT_ACTION_DELETE_COMMUNITY = "delete_community"
+    const val CHAT_ACTION_CREATE_GROUP = "create_group"
+    const val CHAT_ACTION_ADD_MEMBERS = "add_members"
+    const val CHAT_ACTION_REMOVE_MEMBER = "remove_member"
+    const val CHAT_ACTION_PROMOTE_MEMBER = "promote_member"
+    const val CHAT_ACTION_DEMOTE_MEMBER = "demote_member"
+    const val CHAT_ACTION_SET_SUBJECT = "set_subject"
+    const val CHAT_ACTION_SET_DESCRIPTION = "set_description"
+    const val CHAT_ACTION_SET_GROUP_PHOTO = "set_group_photo"
+    const val CHAT_ACTION_DELETE_GROUP_PHOTO = "delete_group_photo"
+
+    const val START_MODE_CHAT = "chat"
+    const val START_MODE_CALL = "call"
 
     fun isChatAction(action: String): Boolean = when (action) {
         CHAT_ACTION_DELETE_CHAT,
@@ -116,7 +139,16 @@ object EngineIpc {
         CHAT_ACTION_EXIT_GROUP,
         CHAT_ACTION_DELETE_GROUP,
         CHAT_ACTION_EXIT_COMMUNITY,
-        CHAT_ACTION_DELETE_COMMUNITY -> true
+        CHAT_ACTION_DELETE_COMMUNITY,
+        CHAT_ACTION_CREATE_GROUP,
+        CHAT_ACTION_ADD_MEMBERS,
+        CHAT_ACTION_REMOVE_MEMBER,
+        CHAT_ACTION_PROMOTE_MEMBER,
+        CHAT_ACTION_DEMOTE_MEMBER,
+        CHAT_ACTION_SET_SUBJECT,
+        CHAT_ACTION_SET_DESCRIPTION,
+        CHAT_ACTION_SET_GROUP_PHOTO,
+        CHAT_ACTION_DELETE_GROUP_PHOTO -> true
         else -> false
     }
 }
@@ -281,13 +313,26 @@ data class ChatDetail(
     val isVerified: Boolean = false
 )
 
-/** Outcome of a chat/contact/group/community delete or exit action. */
+/** Outcome of a chat/contact/group/community action, including group management. */
 data class ChatActionResult(
     val chatId: String = "",
     val action: String = "",
     val ok: Boolean = false,
     val error: String = "",
-    val requestId: String = ""
+    val requestId: String = "",
+    val resultChatId: String = "",
+    val resultName: String = ""
+)
+
+/** Outcome of resolving/creating a direct chat from a phone number or username. */
+data class StartChatResult(
+    val requestId: String = "",
+    val ok: Boolean = false,
+    val error: String = "",
+    val chatId: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val mode: String = "chat"
 )
 
 /**

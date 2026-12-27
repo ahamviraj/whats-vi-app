@@ -62,6 +62,33 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private var groupPhotoTargetChatId: String? = null
+    private var pendingGroupPhotoChatId: String? = null
+    private var pendingGroupPhotoPath: String? = null
+    private var groupPhotoAttempts = 0
+    private val groupPhotoHandler = Handler(Looper.getMainLooper())
+    private val groupPhotoSendRunnable = object : Runnable {
+        override fun run() {
+            val path = pendingGroupPhotoPath ?: return
+            val chatId = pendingGroupPhotoChatId ?: return
+            if (engineClient.setGroupPhoto(chatId, path) != null) {
+                pendingGroupPhotoPath = null
+                pendingGroupPhotoChatId = null
+                groupPhotoAttempts = 0
+            } else if (++groupPhotoAttempts < 25) {
+                groupPhotoHandler.postDelayed(this, 400)
+            } else {
+                pendingGroupPhotoPath = null
+                pendingGroupPhotoChatId = null
+                groupPhotoAttempts = 0
+                Toast.makeText(
+                    this@MainActivity,
+                    "Engine unavailable",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     private val connectivityManager by lazy {
         getSystemService(ConnectivityManager::class.java)
@@ -99,6 +126,12 @@ class MainActivity : ComponentActivity() {
         handleProfilePhotoResult(uri)
     }
 
+    private val groupPhotoPicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        handleGroupPhotoResult(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         engineClient = EngineClient(applicationContext)
@@ -124,12 +157,30 @@ class MainActivity : ComponentActivity() {
                     logoutResults = engineClient.logoutResults,
                     chatDetails = engineClient.chatDetails,
                     chatActionResults = engineClient.chatActionResults,
+                    startChatResults = engineClient.startChatResults,
                     onRequestChatDetail = { chatId ->
                         engineClient.requestChatDetail(chatId) != null
                     },
-                    onChatAction = { chatId, action ->
-                        engineClient.chatAction(chatId, action) != null
+                    onChatAction = { chatId, action, memberIds, subject, description ->
+                        engineClient.chatAction(
+                            chatId,
+                            action,
+                            memberIds,
+                            subject,
+                            description
+                        ) != null
                     },
+                    onStartChat = { phone, mode ->
+                        engineClient.startChat(phone, mode)
+                    },
+                    onCreateGroup = { subject, memberIds ->
+                        engineClient.createGroup(subject, memberIds)
+                    },
+                    onPickGroupPhoto = { chatId ->
+                        groupPhotoTargetChatId = chatId
+                        groupPhotoPicker.launch("image/*")
+                    },
+                    onRequestChatLists = engineClient::requestChatLists,
                     theme = theme,
                     notificationsAllowed = notificationsAllowed.value,
                     online = online.value,
@@ -190,6 +241,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         profilePhotoHandler.removeCallbacks(profilePhotoSendRunnable)
+        groupPhotoHandler.removeCallbacks(groupPhotoSendRunnable)
         try {
             connectivityManager.unregisterNetworkCallback(networkCallback)
         } catch (_: IllegalArgumentException) {
@@ -262,6 +314,43 @@ class MainActivity : ComponentActivity() {
             profilePhotoAttempts = 0
             profilePhotoHandler.removeCallbacks(profilePhotoSendRunnable)
             profilePhotoSendRunnable.run()
+        } catch (t: Throwable) {
+            Toast.makeText(
+                this,
+                t.message ?: "Unable to use that photo",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun handleGroupPhotoResult(uri: Uri?) {
+        val chatId = groupPhotoTargetChatId
+        groupPhotoTargetChatId = null
+        if (uri == null || chatId.isNullOrBlank()) return
+        try {
+            val dir = File(cacheDir, "group_photo").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val mime = contentResolver.getType(uri).orEmpty()
+            val extension = when {
+                mime.contains("png") -> "png"
+                mime.contains("webp") -> "webp"
+                mime.contains("gif") -> "gif"
+                else -> "jpg"
+            }
+            val file = File(dir, "group_${System.currentTimeMillis()}.$extension")
+            val input = contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to read photo")
+            input.use { source ->
+                file.outputStream().use { target -> source.copyTo(target) }
+            }
+            if (file.length() <= 0L) {
+                throw IllegalStateException("Selected photo is empty")
+            }
+            pendingGroupPhotoChatId = chatId
+            pendingGroupPhotoPath = file.absolutePath
+            groupPhotoAttempts = 0
+            groupPhotoHandler.removeCallbacks(groupPhotoSendRunnable)
+            groupPhotoSendRunnable.run()
         } catch (t: Throwable) {
             Toast.makeText(
                 this,

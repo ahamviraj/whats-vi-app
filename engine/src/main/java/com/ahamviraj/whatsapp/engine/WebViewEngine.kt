@@ -150,6 +150,9 @@ internal class WebViewEngine(
         )
     }
 
+    /** Asks the page for the latest chat lists / labels snapshot. */
+    fun requestChatLists(): Boolean = callJs("window.__WAVI_CHAT_LISTS__")
+
     /** Asks the page for the most recent messages of one chat. */
     fun requestChatSnapshot(chatId: String, limit: Int = 200) {
         val arg = JSONObject.quote(chatId)
@@ -183,7 +186,32 @@ internal class WebViewEngine(
      */
     fun setProfilePhoto(file: File, requestId: String = ""): Boolean {
         val wv = webView ?: return false
-        if (!file.isFile || file.length() <= 0L) return false
+        val url = registerUpload(file) ?: return false
+        val js = "window.__WAVI_PROFILE_SET_PHOTO__ && " +
+            "window.__WAVI_PROFILE_SET_PHOTO__(" +
+            "${JSONObject.quote(url)},${JSONObject.quote(requestId)})"
+        wv.evaluateJavascript(js, null)
+        return true
+    }
+
+    /** Uploads a local image as the avatar of a group. */
+    fun setGroupPhoto(
+        chatId: String,
+        file: File,
+        requestId: String = ""
+    ): Boolean {
+        val wv = webView ?: return false
+        val url = registerUpload(file) ?: return false
+        val js = "window.__WAVI_GROUP_SET_PHOTO__ && " +
+            "window.__WAVI_GROUP_SET_PHOTO__(" +
+            "${JSONObject.quote(url)},${JSONObject.quote(chatId)}," +
+            "${JSONObject.quote(requestId)})"
+        wv.evaluateJavascript(js, null)
+        return true
+    }
+
+    private fun registerUpload(file: File): String? {
+        if (!file.isFile || file.length() <= 0L) return null
         cleanupUploads()
         val token = UUID.randomUUID().toString()
         val mimeType = URLConnection.guessContentTypeFromName(file.name)
@@ -194,12 +222,7 @@ internal class WebViewEngine(
             mimeType = mimeType,
             expiresAt = System.currentTimeMillis() + UPLOAD_TTL_MS
         )
-        val url = "https://$UPLOAD_HOST$UPLOAD_PATH$token"
-        val js = "window.__WAVI_PROFILE_SET_PHOTO__ && " +
-            "window.__WAVI_PROFILE_SET_PHOTO__(" +
-            "${JSONObject.quote(url)},${JSONObject.quote(requestId)})"
-        wv.evaluateJavascript(js, null)
-        return true
+        return "https://$UPLOAD_HOST$UPLOAD_PATH$token"
     }
 
     fun deleteProfilePhoto(requestId: String = ""): Boolean =
@@ -216,12 +239,40 @@ internal class WebViewEngine(
             JSONObject.quote(requestId)
         )
 
-    /** Runs a delete/exit action through WhatsApp Web's own action modules. */
-    fun chatAction(action: String, chatId: String, requestId: String = ""): Boolean =
+    /** Runs a chat or group action through WhatsApp Web's own action modules. */
+    fun chatAction(
+        action: String,
+        chatId: String,
+        requestId: String = "",
+        memberIds: String = "",
+        subject: String = "",
+        description: String = ""
+    ): Boolean =
         callJs(
             "window.__WAVI_CHAT_ACTION__",
             JSONObject.quote(action),
             JSONObject.quote(chatId),
+            JSONObject.quote(requestId),
+            JSONObject.quote(memberIds),
+            JSONObject.quote(subject),
+            JSONObject.quote(description)
+        )
+
+    /** Resolves a phone number/username to a chat and opens it. */
+    fun startChat(phone: String, mode: String, requestId: String = ""): Boolean =
+        callJs(
+            "window.__WAVI_START_CHAT__",
+            JSONObject.quote(phone),
+            JSONObject.quote(mode),
+            JSONObject.quote(requestId)
+        )
+
+    /** Creates a new group with the given subject and participants. */
+    fun createGroup(subject: String, memberIds: String, requestId: String = ""): Boolean =
+        callJs(
+            "window.__WAVI_CREATE_GROUP__",
+            JSONObject.quote(subject),
+            JSONObject.quote(memberIds),
             JSONObject.quote(requestId)
         )
 
